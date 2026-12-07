@@ -31,6 +31,7 @@ import {
 import {
   applyRideAppearance,
   autoConnectBoothPath,
+  computeRecommendedQueueLength,
   getDefaultEntranceStyle,
   pickDefaultPaletteForRide,
 } from "../path-connect.js";
@@ -217,11 +218,8 @@ export function createCoasterHandlers(state: BridgeState) {
       const allowOpenCircuit = params.allow_open_circuit === true;
       const autoClose = allowOpenCircuit ? false : params.auto_close !== false;
       const autoConnectPaths = params.auto_connect_paths !== false;
-      const queueLength = clamp(
-        typeof params.queue_length === "number" ? Math.trunc(params.queue_length) : 6,
-        1,
-        12
-      );
+      const explicitQueueLength =
+        typeof params.queue_length === "number" ? clamp(Math.trunc(params.queue_length), 1, 12) : null;
 
       let tokens: string[];
       let presetUsed: string = "custom";
@@ -744,10 +742,17 @@ export function createCoasterHandlers(state: BridgeState) {
         autoConnectedExit = exitConn.connected;
         totalCost += exitConn.cost;
 
+        const targetQueueLen =
+          explicitQueueLength ??
+          computeRecommendedQueueLength(map.getRide(rideId), {
+            rideType,
+            numTrains: typeof params.num_trains === "number" ? Math.trunc(params.num_trains) : 2,
+            carsPerTrain: typeof params.cars_per_train === "number" ? Math.trunc(params.cars_per_train) : undefined,
+          });
         const entConn = await autoConnectBoothPath(entranceBooth, true, z, {
           maxDist: 10,
-          targetQueueLength: queueLength,
-          placeQueueTvs: true,
+          targetQueueLength: targetQueueLen,
+          placeQueueTvs: targetQueueLen >= 4,
           surfaceObject: queueSurface,
           railingsObject: railingsObj,
           rideId,
@@ -1030,11 +1035,8 @@ export function createCoasterHandlers(state: BridgeState) {
       const autoFindSpot = params.auto_find_spot !== false || !hasCoords;
       const buffer = clamp(typeof params.buffer === "number" ? Math.trunc(params.buffer) : 1, 0, 4);
       const autoConnectPaths = params.auto_connect_paths !== false;
-      const queueLength = clamp(
-        typeof params.queue_length === "number" ? Math.trunc(params.queue_length) : 6,
-        1,
-        12
-      );
+      const explicitQueueLength =
+        typeof params.queue_length === "number" ? clamp(Math.trunc(params.queue_length), 1, 12) : null;
 
       const candidateSpots: Array<{ tile_x: number; tile_y: number; z: number; direction: number }> = [];
 
@@ -1606,11 +1608,19 @@ export function createCoasterHandlers(state: BridgeState) {
           if (exConn.connected) autoConnectedExit = true;
           totalCost += exConn.cost;
         }
+        const prebuiltQueueLen =
+          typeof params.queue_length === "number"
+            ? clamp(Math.trunc(params.queue_length), 1, 12)
+            : computeRecommendedQueueLength(map.getRide(rideId), {
+                rideType,
+                numTrains: typeof params.num_trains === "number" ? Math.trunc(params.num_trains) : undefined,
+                carsPerTrain: typeof params.cars_per_train === "number" ? Math.trunc(params.cars_per_train) : undefined,
+              });
         for (const b of placedEntrances.filter((x) => !x.is_exit)) {
           const enConn = await autoConnectBoothPath(b, true, b.z, {
             maxDist: 12,
-            targetQueueLength: queueLength,
-            placeQueueTvs: true,
+            targetQueueLength: prebuiltQueueLen,
+            placeQueueTvs: prebuiltQueueLen >= 4,
             surfaceObject: queueSurface,
             railingsObject: railingsObj,
             rideId,

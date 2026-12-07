@@ -1,5 +1,6 @@
 import {
   DirectionDelta,
+  FLAT_RIDE_SPECS,
   FootpathSurfaceFlag,
   PathConstructFlag,
   RIDE_COLOUR_PALETTES,
@@ -9,6 +10,73 @@ import {
 import type { ValidBoothSlot } from "../protocol/entrances.js";
 import { executeActionAsync, getSurfaceElement } from "./helpers.js";
 import { executeHeightAwareFootpath } from "./path-router.js";
+
+const LOW_THROUGHPUT_RIDE_TYPES = new Set<number>([
+  12, // Launched Freefall
+  18, // Boat Hire
+  20, // Maze
+  21, // Spiral Slide
+  41, // Space Rings
+  47, // Haunted House
+  63, // Crooked House
+  67, // Mini Golf
+]);
+
+/**
+ * Compute optimal queue length in tiles (1..10) from actual ride capacity & throughput.
+ * Each queue tile holds ~4 guests; keeping wait times under ~5-6 minutes prevents
+ * "I've been queuing for ages" complaints while ensuring full trains/cycles!
+ */
+export function computeRecommendedQueueLength(
+  ride: Ride | null,
+  hints?: { rideType?: number; numTrains?: number; carsPerTrain?: number }
+): number {
+  const rideType = ride?.type ?? hints?.rideType ?? 0;
+
+  if (ride && (ride.classification === "stall" || ride.classification === "facility")) {
+    return 0;
+  }
+
+  if (LOW_THROUGHPUT_RIDE_TYPES.has(rideType)) {
+    return 2;
+  }
+
+  // Estimate seats per car from loaded RideObject vehicles (masking bit 7 paired-seating flag)
+  const vehList = ride?.object?.vehicles ?? [];
+  let seatsPerCar = 0;
+  if (vehList.length > 0) {
+    seatsPerCar = (vehList[0].numSeats ?? 0) & 0x7f;
+    if (seatsPerCar === 0 && vehList.length > 1) {
+      seatsPerCar = (vehList[1].numSeats ?? 0) & 0x7f;
+    }
+  }
+
+  // Flat rides: size strictly by single-cycle seat capacity (2..4 tiles)
+  if (FLAT_RIDE_SPECS[rideType] && !FLAT_RIDE_SPECS[rideType].is_stall) {
+    if (seatsPerCar >= 24) return 4;
+    if (seatsPerCar >= 12) return 3;
+    return 2;
+  }
+
+  // Tracked rides & coasters: factor in train count, cars per train, seats per car, and ride time!
+  const numTrains = Math.max(1, hints?.numTrains ?? (ride ? ride.vehicles.length : 1));
+  const carsPerTrain = Math.max(
+    1,
+    hints?.carsPerTrain ??
+      (ride?.object ? Math.max(ride.object.minCarsInTrain || 1, Math.min(ride.object.maxCarsInTrain || 4, 5)) : 4)
+  );
+  const effectiveSeatsPerCar = seatsPerCar > 0 ? seatsPerCar : 4;
+  const totalSeats = numTrains * carsPerTrain * effectiveSeatsPerCar;
+
+  // Target ~1.3 loads waiting in queue (~4 guests per tile), scaled down for long ride times (> 75s)
+  const rideTimeSec = ride && ride.rideTime > 0 ? ride.rideTime : 60;
+  const throughputFactor = rideTimeSec > 75 ? Math.max(0.55, 75 / rideTimeSec) : 1.0;
+  const idealTiles = Math.round(((totalSeats * 1.3) / 4) * throughputFactor);
+
+  // Coasters with 1 train cap around 3..5 tiles; multi-train coasters scale up to 6..10 tiles
+  const maxForTrains = numTrains >= 3 ? 10 : numTrains >= 2 ? 8 : 5;
+  return Math.max(2, Math.min(maxForTrains, idealTiles));
+}
 
 export function isQueueSurfaceObject(s: { flags: number; identifier?: string }): boolean {
   return (

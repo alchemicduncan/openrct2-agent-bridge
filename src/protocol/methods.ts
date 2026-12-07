@@ -440,6 +440,7 @@ export interface RideDetailsResult extends RideSummary {
   has_on_ride_photo?: boolean;
   has_block_brakes?: boolean;
   photo_price?: number | null;
+  recommended_queue_length?: number;
   track_piece_count: number;
 }
 

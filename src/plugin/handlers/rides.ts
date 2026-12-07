@@ -32,6 +32,7 @@ import {
 import {
   applyRideAppearance,
   autoConnectBoothPath,
+  computeRecommendedQueueLength,
   getDefaultEntranceStyle,
   isFlatOwnedClearForPath,
   pickDefaultPaletteForRide,
@@ -301,6 +302,7 @@ export function createRideHandlers(state: BridgeState) {
         has_on_ride_photo: hasOnRidePhoto,
         has_block_brakes: hasBlockBrakes,
         photo_price: hasOnRidePhoto && ride.price.length > 1 ? ride.price[1] : null,
+        recommended_queue_length: computeRecommendedQueueLength(ride),
         track_piece_count: trackPieceCount,
       };
     },
@@ -676,8 +678,9 @@ export function createRideHandlers(state: BridgeState) {
       let autoConnectedExit = false;
       let autoConnectedEntrance = false;
       let queueTilesPlaced = 0;
+      const defaultFlatQueue = computeRecommendedQueueLength(map.getRide(rideId), { rideType });
       const queueLength = clamp(
-        typeof params.queue_length === "number" ? Math.trunc(params.queue_length) : 3,
+        typeof params.queue_length === "number" ? Math.trunc(params.queue_length) : defaultFlatQueue,
         1,
         8
       );
@@ -1160,7 +1163,7 @@ export function createRideHandlers(state: BridgeState) {
         path_tile_x: entTile.tile_x + delta.dx,
         path_tile_y: entTile.tile_y + delta.dy,
       };
-      const defaultLen = ride.classification === "ride" && !FLAT_RIDE_SPECS[ride.type] ? 6 : 3;
+      const defaultLen = Math.max(1, computeRecommendedQueueLength(ride));
       const targetLen = clamp(
         typeof params.target_length === "number" ? Math.trunc(params.target_length) : defaultLen,
         1,
