@@ -1191,6 +1191,71 @@ export interface BridgeMethodMap {
     params: { tile_x: number; tile_y: number; z?: number; edge: number };
     result: ActionOutcome;
   };
+  build_station_building: {
+    params: {
+      ride_id: number;
+      station?: number;
+      scenery_group?: string;
+      wall_object?: number;
+      roof_object?: number;
+      height_tiers?: number;
+      primary_colour?: number;
+      secondary_colour?: number;
+      budget?: number;
+    };
+    result: {
+      ok: boolean;
+      ride_id?: number;
+      ride_name?: string;
+      detected_biome?: string;
+      wall_object?: number | null;
+      wall_name?: string | null;
+      roof_object?: number | null;
+      roof_name?: string | null;
+      walls_placed: number;
+      roofs_placed: number;
+      roof_z?: number;
+      total_cost?: number;
+      error_message?: string;
+    };
+  };
+  build_themed_structure: {
+    params: {
+      kind: "landmark_building" | "pavilion" | "gateway" | "courtyard_enclosure";
+      x1?: number;
+      y1?: number;
+      x2?: number;
+      y2?: number;
+      tile_x?: number;
+      tile_y?: number;
+      z?: number;
+      direction?: number;
+      text?: string;
+      scenery_group?: string;
+      wall_object?: number;
+      roof_object?: number;
+      height_tiers?: number;
+      primary_colour?: number;
+      secondary_colour?: number;
+      budget?: number;
+    };
+    result: {
+      ok: boolean;
+      kind?: string;
+      detected_biome?: string;
+      wall_object?: number | null;
+      wall_name?: string | null;
+      roof_object?: number | null;
+      roof_name?: string | null;
+      banners_placed?: number;
+      walls_placed: number;
+      roofs_placed: number;
+      props_placed?: number;
+      total_cost?: number;
+      bounds?: { min_x: number; min_y: number; max_x: number; max_y: number };
+      error_message?: string;
+    };
+  };
 
   // Landscaping & Water
   list_available_surfaces: { params: Record<string, never>; result: SurfaceCatalogResult };

@@ -1099,7 +1099,7 @@ export function createOpenRCT2McpServer(clientOrOptions?: OpenRCT2Client | OpenR
 
   server.tool(
     "decorate_ride",
-    "Properly theme a ride (by ride_id) or park zone (x1,y1,x2,y2) in ONE cohesive call: frames queues/paths with flowers & shrubs, places a focal fountain/statue, surrounds outer backdrop with varied trees/themed props from a scenery_group, and equips footpaths with alternating benches, litter bins, lamps, and Queue TVs.",
+    "Properly theme a ride (by ride_id) or park zone (x1,y1,x2,y2) in ONE cohesive call: auto-detects desert/snow/temperate biome, frames queues/paths with flowers & shrubs, places a focal fountain/statue, surrounds outer backdrop with biome-matched trees/rocks/themed props, and equips footpaths with alternating benches, litter bins, lamps, and Queue TVs.",
     {
       ride_id: z.number().int().optional().describe("Target ride ID (automatically themes around the ride, its booths, and adjacent paths)"),
       x1: z.number().int().optional().describe("Optional area start X (used if ride_id omitted)"),
@@ -1113,6 +1113,48 @@ export function createOpenRCT2McpServer(clientOrOptions?: OpenRCT2Client | OpenR
       budget: z.number().int().min(500).max(100000).optional().describe("Max budget in tenths of currency (default 10000 = $1,000)"),
     },
     async (args) => callBridge("decorate_ride", args)
+  );
+
+  server.tool(
+    "build_station_building",
+    "Build a custom multi-tier architectural station house (exterior walls + flush roof canopy) around a roller coaster, water ride, or transport ride station in ONE call! Auto-selects biome/theme-matched walls and roofs, leaves track entry/exit tunnels and entrance/exit booth doorways cleanly open, and protects cash reserves.",
+    {
+      ride_id: z.number().int().describe("Target tracked ride ID (coaster, railway, monorail, log flume, etc.)"),
+      station: z.number().int().min(0).max(3).optional().describe("Station index 0..3 (default 0)"),
+      scenery_group: z.string().optional().describe("Optional scenery theme substring (e.g. 'egypt', 'medieval', 'mine', 'pirate', 'roman', 'wood')"),
+      wall_object: z.number().int().optional().describe("Optional explicit wall object index from list_available_scenery(object_type='wall')"),
+      roof_object: z.number().int().optional().describe("Optional explicit roof small_scenery object index"),
+      height_tiers: z.number().int().min(1).max(4).optional().describe("Wall stack height in tiers (default 2)"),
+      primary_colour: z.number().int().min(0).max(31).optional().describe("Primary building color 0..31"),
+      secondary_colour: z.number().int().min(0).max(31).optional().describe("Secondary building color 0..31"),
+      budget: z.number().int().min(500).max(100000).optional().describe("Max budget in tenths of currency"),
+    },
+    async (args) => callBridge("build_station_building", args)
+  );
+
+  server.tool(
+    "build_themed_structure",
+    "Construct custom themed park architecture in ONE call: 'landmark_building' (standalone multi-tier temple/tower/lodge/keep on x1..x2,y1..y2), 'pavilion' (walled + roofed food-court or stall cover leaving path sides open), 'gateway' (overhead zone banner + twin walled/roofed gatehouse towers flanking footpath tile_x,tile_y), or 'courtyard_enclosure' (walls/fences/hedges framing a plaza or landscape transition border with open path doorways).",
+    {
+      kind: z.enum(["landmark_building", "pavilion", "gateway", "courtyard_enclosure"]).describe("Structure archetype to construct"),
+      x1: z.number().int().optional().describe("Rectangle start tile X (for landmark_building, pavilion, courtyard_enclosure)"),
+      y1: z.number().int().optional().describe("Rectangle start tile Y"),
+      x2: z.number().int().optional().describe("Rectangle end tile X"),
+      y2: z.number().int().optional().describe("Rectangle end tile Y"),
+      tile_x: z.number().int().optional().describe("Footpath tile X (for gateway)"),
+      tile_y: z.number().int().optional().describe("Footpath tile Y (for gateway)"),
+      z: z.number().int().optional().describe("Optional world Z override (for gateway)"),
+      direction: z.number().int().min(0).max(3).optional().describe("Optional gateway banner axis direction 0..3 (auto-detected from path if omitted)"),
+      text: z.string().optional().describe("Optional overhead banner text for gateway (e.g. 'OASIS PLAZA', 'CANYON RIDGE')"),
+      scenery_group: z.string().optional().describe("Optional scenery theme substring (e.g. 'egypt', 'medieval', 'mine', 'pirate', 'roman', 'jungle')"),
+      wall_object: z.number().int().optional().describe("Optional explicit wall object index"),
+      roof_object: z.number().int().optional().describe("Optional explicit roof small_scenery object index"),
+      height_tiers: z.number().int().min(1).max(4).optional().describe("Wall stack height in tiers (default 2 for buildings/gateways, 1 for courtyard_enclosure)"),
+      primary_colour: z.number().int().min(0).max(31).optional().describe("Primary color 0..31"),
+      secondary_colour: z.number().int().min(0).max(31).optional().describe("Secondary color 0..31"),
+      budget: z.number().int().min(500).max(100000).optional().describe("Max budget in tenths of currency"),
+    },
+    async (args) => callBridge("build_themed_structure", args)
   );
 
   server.tool(

@@ -17,8 +17,18 @@ export const TRACK_SEQUENCE_ENTRANCE_SIDES: Record<number, Record<number, number
   [TrackElemType.MiddleStation]: { 0: SE | NW },
   [TrackElemType.EndStation]: { 0: SE | NW },
   [TrackElemType.Maze]: { 0: ALL },
-  // TowerBase (Observation Tower, Launched Freefall, Roto-Drop): all 4 sides
-  66: { 0: ALL },
+  // TowerBase (Observation Tower, Launched Freefall, Roto-Drop): 3x3 base (matches TrackData.cpp kTowerBaseSeq0..8)
+  66: {
+    0: 0, // center tower shaft tile
+    1: NE | NW,
+    2: NE,
+    3: NE | SE,
+    4: NW,
+    5: SE,
+    6: SW | NW,
+    7: SE | SW,
+    8: SW,
+  },
 
   // FlatTrack1x4A (Magic Carpet)
   [TrackElemType.FlatTrack1x4A]: {

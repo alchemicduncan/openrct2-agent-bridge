@@ -507,6 +507,7 @@ export interface HygieneAuditResult {
   park_entrance_count: number;
   reachable_path_count: number;
   scenery_tile_count: number;
+  wall_tile_count: number;
   stranded_path_tiles: Array<{ tile_x: number; tile_y: number; z: number }>;
   orphan_queue_tiles: Array<{ tile_x: number; tile_y: number; z: number }>;
   dead_end_stubs: Array<{ tile_x: number; tile_y: number; z: number }>;
@@ -515,6 +516,7 @@ export interface HygieneAuditResult {
   unconnected_rides: Array<{ ride_id: number; name: string; status: string; issue: string }>;
   closed_empty_rides: Array<{ ride_id: number; name: string; status: string; age: number }>;
   undecorated_rides: Array<{ ride_id: number; name: string; nearby_scenery: number }>;
+  unhoused_stations: Array<{ ride_id: number; name: string }>;
 }
 
 function getNoEntryBlockedMask(tx: number, ty: number, z: number): number {
@@ -688,16 +690,19 @@ function collectParkEntranceReachablePaths(): {
   allPaths: Array<{ tx: number; ty: number; z: number; el: FootpathElement; owned: boolean }>;
   reachable: Set<string>;
   sceneryTileSet: Set<string>;
+  wallTileSet: Set<string>;
 } {
   const entrances: Array<{ tx: number; ty: number; z: number; dir: number }> = [];
   const allPaths: Array<{ tx: number; ty: number; z: number; el: FootpathElement; owned: boolean }> = [];
   const sceneryTileSet = new Set<string>();
+  const wallTileSet = new Set<string>();
 
   for (let y = 1; y < map.size.y - 1; y++) {
     for (let x = 1; x < map.size.x - 1; x++) {
       const tile = map.getTile(x, y);
       let owned = false;
       let hasScenery = false;
+      let hasWall = false;
       for (let i = 0; i < tile.numElements; i++) {
         const el = tile.getElement(i);
         if (el.type === "surface") owned = el.hasOwnership;
@@ -708,10 +713,14 @@ function collectParkEntranceReachablePaths(): {
           allPaths.push({ tx: x, ty: y, z: el.baseZ, el, owned });
         } else if (el.type === "small_scenery" || el.type === "large_scenery" || el.type === "wall") {
           hasScenery = true;
+          if (el.type === "wall") hasWall = true;
         }
       }
       if (owned && hasScenery) {
         sceneryTileSet.add(`${x},${y}`);
+      }
+      if (owned && hasWall) {
+        wallTileSet.add(`${x},${y}`);
       }
     }
   }
@@ -756,7 +765,7 @@ function collectParkEntranceReachablePaths(): {
     }
   }
 
-  return { entrances, allPaths, reachable, sceneryTileSet };
+  return { entrances, allPaths, reachable, sceneryTileSet, wallTileSet };
 }
 
 /**
@@ -836,7 +845,7 @@ export function checkRideReachability(rideId: number): RideReachabilityCheck {
  * disconnected rides, and forgotten closed rides.
  */
 export function auditParkHygiene(): HygieneAuditResult {
-  const { entrances, allPaths, reachable, sceneryTileSet } = collectParkEntranceReachablePaths();
+  const { entrances, allPaths, reachable, sceneryTileSet, wallTileSet } = collectParkEntranceReachablePaths();
 
   const strandedPaths: Array<{ tile_x: number; tile_y: number; z: number }> = [];
   const orphanQueues: Array<{ tile_x: number; tile_y: number; z: number }> = [];
@@ -949,7 +958,9 @@ export function auditParkHygiene(): HygieneAuditResult {
   }
 
   // Flag open non-stall rides with very sparse surrounding scenery (< 4 scenery tiles within 5 tiles of station)
+  // AND tracked rides whose station has no custom architectural walls/building enclosure yet!
   const undecoratedRides: Array<{ ride_id: number; name: string; nearby_scenery: number }> = [];
+  const unhousedStations: Array<{ ride_id: number; name: string }> = [];
   for (const ride of map.rides) {
     if (ride.status !== "open" || ride.classification === "stall" || ride.classification === "facility") {
       continue;
@@ -967,12 +978,24 @@ export function auditParkHygiene(): HygieneAuditResult {
     if (nearby < 4) {
       undecoratedRides.push({ ride_id: ride.id, name: ride.name, nearby_scenery: nearby });
     }
+    if ((ride.stations[0]?.length ?? 0) >= 2) {
+      let hasStationWall = false;
+      for (let dx = -2; dx <= 2 && !hasStationWall; dx++) {
+        for (let dy = -2; dy <= 2 && !hasStationWall; dy++) {
+          if (wallTileSet.has(`${cx + dx},${cy + dy}`)) hasStationWall = true;
+        }
+      }
+      if (!hasStationWall) {
+        unhousedStations.push({ ride_id: ride.id, name: ride.name });
+      }
+    }
   }
 
   return {
     park_entrance_count: entrances.length,
     reachable_path_count: reachable.size,
     scenery_tile_count: sceneryTileSet.size,
+    wall_tile_count: wallTileSet.size,
     stranded_path_tiles: strandedPaths.slice(0, 100),
     orphan_queue_tiles: orphanQueues.slice(0, 100),
     dead_end_stubs: deadEndStubs.slice(0, 100),
@@ -981,5 +1004,6 @@ export function auditParkHygiene(): HygieneAuditResult {
     unconnected_rides: unconnectedRides,
     closed_empty_rides: closedEmptyRides,
     undecorated_rides: undecoratedRides.slice(0, 20),
+    unhoused_stations: unhousedStations.slice(0, 15),
   };
 }

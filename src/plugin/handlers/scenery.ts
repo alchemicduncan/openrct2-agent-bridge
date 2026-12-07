@@ -1,4 +1,4 @@
-import { DirectionDelta, tileToWorld, worldToTile } from "../../protocol/constants.js";
+import { DirectionDelta, TrackElemType, tileToWorld, worldToTile } from "../../protocol/constants.js";
 import { JsonRpcErrorCode } from "../../protocol/jsonrpc.js";
 import { BridgeRpcError, type BridgeState } from "../config.js";
 import {
@@ -814,5 +814,929 @@ export function createSceneryHandlers(state: BridgeState) {
       });
       return res;
     },
+
+    /**
+     * Build a complete custom architectural station house around a roller coaster, water ride,
+     * or transport ride station (multi-tier exterior walls + flush roof canopy), automatically
+     * keeping track entry/exit tunnels and entrance/exit booth doorways open!
+     */
+    async build_station_building(params: Record<string, unknown>) {
+      state.requireWritable();
+      const rideId = Math.trunc(requireNumber(params, "ride_id"));
+      const stationIndex = typeof params.station === "number" ? clamp(Math.trunc(params.station), 0, 3) : 0;
+      const ride = map.getRide(rideId);
+      if (!ride) {
+        throw new BridgeRpcError(JsonRpcErrorCode.InvalidParams, `Ride ${rideId} not found.`);
+      }
+
+      const noMoney = park.getFlag("noMoney");
+      const rawBudget =
+        typeof params.budget === "number"
+          ? clamp(Math.trunc(params.budget), 500, 100_000)
+          : noMoney
+            ? 20_000
+            : clamp(Math.floor(park.cash * 0.15), 500, 15_000);
+      const budget = noMoney ? rawBudget : Math.max(0, Math.min(rawBudget, Math.max(0, park.cash - 3_000)));
+      if (!noMoney && budget < 200) {
+        return {
+          ok: false,
+          error_message: `Skipping station building to protect $300 operating reserve (cash=$${(park.cash / 10).toFixed(2)}).`,
+          walls_placed: 0,
+          roofs_placed: 0,
+        };
+      }
+
+      // Collect station track tiles for this ride & station
+      interface StationTile {
+        x: number;
+        y: number;
+        baseZ: number;
+        clearanceZ: number;
+        dir: number;
+        trackType: number;
+      }
+      const stationTiles: StationTile[] = [];
+      const boothTiles = new Set<string>();
+      for (let x = 1; x < map.size.x - 1; x++) {
+        for (let y = 1; y < map.size.y - 1; y++) {
+          const tile = map.getTile(x, y);
+          for (let i = 0; i < tile.numElements; i++) {
+            const el = tile.getElement(i);
+            if (el.isGhost) continue;
+            if (
+              el.type === "track" &&
+              el.ride === rideId &&
+              (el.trackType === TrackElemType.BeginStation ||
+                el.trackType === TrackElemType.MiddleStation ||
+                el.trackType === TrackElemType.EndStation) &&
+              (el.station ?? 0) === stationIndex
+            ) {
+              stationTiles.push({
+                x,
+                y,
+                baseZ: el.baseZ,
+                clearanceZ: el.clearanceZ,
+                dir: el.direction & 3,
+                trackType: el.trackType,
+              });
+            } else if (el.type === "entrance" && el.ride === rideId) {
+              boothTiles.add(`${x},${y}`);
+            }
+          }
+        }
+      }
+
+      if (stationTiles.length === 0) {
+        return {
+          ok: false,
+          error_message: `No station track tiles found for ride '${ride.name}' (ride_id=${rideId}, station=${stationIndex}). Use build_themed_structure for flat rides or stalls.`,
+          walls_placed: 0,
+          roofs_placed: 0,
+        };
+      }
+
+      const minX = Math.min(...stationTiles.map((t) => t.x));
+      const maxX = Math.max(...stationTiles.map((t) => t.x));
+      const minY = Math.min(...stationTiles.map((t) => t.y));
+      const maxY = Math.max(...stationTiles.map((t) => t.y));
+      const baseZ = stationTiles[0].baseZ;
+      const maxTrackClearZ = Math.max(...stationTiles.map((t) => t.clearanceZ));
+
+      const sceneryGroupFilter =
+        typeof params.scenery_group === "string" && params.scenery_group.trim().length > 0
+          ? params.scenery_group.trim().toLowerCase()
+          : null;
+
+      const palette = selectArchitecturePalette(
+        minX,
+        minY,
+        maxX,
+        maxY,
+        sceneryGroupFilter,
+        typeof params.wall_object === "number" ? Math.trunc(params.wall_object) : null,
+        typeof params.roof_object === "number" ? Math.trunc(params.roof_object) : null,
+        "building"
+      );
+
+      if (palette.wallIndex === null) {
+        return {
+          ok: false,
+          error_message: "No researched wall scenery objects available in this scenario.",
+          walls_placed: 0,
+          roofs_placed: 0,
+        };
+      }
+
+      const primaryColour =
+        typeof params.primary_colour === "number" ? Math.trunc(params.primary_colour) : palette.primaryColour;
+      const secondaryColour =
+        typeof params.secondary_colour === "number" ? Math.trunc(params.secondary_colour) : palette.secondaryColour;
+      const requestedTiers =
+        typeof params.height_tiers === "number" ? clamp(Math.trunc(params.height_tiers), 1, 4) : 2;
+
+      const stationSet = new Set(stationTiles.map((t) => `${t.x},${t.y}`));
+      let totalCost = 0;
+      let wallsPlaced = 0;
+      let roofsPlaced = 0;
+      let detectedWallStepZ = 16;
+      let highestWallTopZ = baseZ;
+
+      // Place exterior side walls on both flanks of the station (leaving booth doorways open at ground tier
+      // and leaving track entry/exit tunnel ends open!)
+      for (const st of stationTiles) {
+        const sideEdges = [(st.dir + 1) & 3, (st.dir + 3) & 3];
+        for (const edge of sideEdges) {
+          const nx = st.x + DirectionDelta[edge].dx;
+          const ny = st.y + DirectionDelta[edge].dy;
+          if (stationSet.has(`${nx},${ny}`)) continue;
+          const hasBoothOnSide = boothTiles.has(`${nx},${ny}`);
+
+          let curZ = baseZ;
+          for (let tier = 0; tier < requestedTiers && totalCost < budget; tier++) {
+            // Skip ground-level wall across a booth doorway so guests walk straight into the station
+            if (tier === 0 && hasBoothOnSide) {
+              curZ += detectedWallStepZ;
+              continue;
+            }
+            const w = tileToWorld(st.x, st.y);
+            const res = await executeActionAsync("wallplace", {
+              x: w.x,
+              y: w.y,
+              z: curZ,
+              object: palette.wallIndex,
+              edge,
+              primaryColour,
+              secondaryColour,
+              tertiaryColour: 0,
+            });
+            if (res.ok) {
+              wallsPlaced++;
+              totalCost += res.cost ?? 0;
+              const clearZ = findPlacedWallClearanceZ(st.x, st.y, curZ, edge);
+              if (clearZ > curZ) {
+                detectedWallStepZ = clearZ - curZ;
+                if (clearZ > highestWallTopZ) highestWallTopZ = clearZ;
+                curZ = clearZ;
+              } else {
+                curZ += detectedWallStepZ;
+                if (curZ > highestWallTopZ) highestWallTopZ = curZ;
+              }
+            } else {
+              curZ += detectedWallStepZ;
+            }
+            // Keep stacking if we haven't reached track clearance height yet
+            if (tier === requestedTiers - 1 && curZ < maxTrackClearZ && requestedTiers < 4) {
+              const extraRes = await executeActionAsync("wallplace", {
+                x: w.x,
+                y: w.y,
+                z: curZ,
+                object: palette.wallIndex,
+                edge,
+                primaryColour,
+                secondaryColour,
+                tertiaryColour: 0,
+              });
+              if (extraRes.ok) {
+                wallsPlaced++;
+                totalCost += extraRes.cost ?? 0;
+                const clearZ = findPlacedWallClearanceZ(st.x, st.y, curZ, edge);
+                if (clearZ > highestWallTopZ) highestWallTopZ = clearZ;
+              }
+            }
+          }
+        }
+      }
+
+      // Cap the station with matching roof pieces at or above track clearance Z
+      const roofZ = Math.max(highestWallTopZ, maxTrackClearZ);
+      if (palette.roofIndex !== null) {
+        for (const st of stationTiles) {
+          if (totalCost >= budget) break;
+          const w = tileToWorld(st.x, st.y);
+          const res = await executeActionAsync("smallsceneryplace", {
+            x: w.x,
+            y: w.y,
+            z: roofZ,
+            direction: st.dir,
+            object: palette.roofIndex,
+            quadrant: 0,
+            primaryColour,
+            secondaryColour,
+            tertiaryColour: 0,
+          });
+          if (res.ok) {
+            roofsPlaced++;
+            totalCost += res.cost ?? 0;
+          }
+        }
+      }
+
+      const ok = wallsPlaced > 0 || roofsPlaced > 0;
+      state.recordActivity({
+        method: "build_station_building",
+        summary: `Station house on ${ride.name}: ${wallsPlaced} walls, ${roofsPlaced} roofs (${palette.detectedBiome}, cost=${totalCost})`,
+        ok,
+        tile_x: Math.floor((minX + maxX) / 2),
+        tile_y: Math.floor((minY + maxY) / 2),
+        z: baseZ,
+      });
+
+      return {
+        ok,
+        ride_id: rideId,
+        ride_name: ride.name,
+        detected_biome: palette.detectedBiome,
+        wall_object: palette.wallIndex,
+        wall_name: palette.wallName,
+        roof_object: palette.roofIndex,
+        roof_name: palette.roofName,
+        walls_placed: wallsPlaced,
+        roofs_placed: roofsPlaced,
+        roof_z: roofZ,
+        total_cost: totalCost,
+      };
+    },
+
+    /**
+     * Build a complete custom themed park structure in 1 call:
+     * - `landmark_building`: standalone multi-tier themed building (temple, tower, lodge, keep) on clear tiles
+     * - `pavilion`: walled + roofed food-court or stall pavilion (keeps footpath & stall sides open!)
+     * - `gateway`: zone entrance archway with custom overhead banner + twin walled/roofed gatehouse pillars
+     * - `courtyard_enclosure`: perimeter walls/fences/hedges framing a plaza, garden, or biome transition border
+     */
+    async build_themed_structure(params: Record<string, unknown>) {
+      state.requireWritable();
+      const rawKind = typeof params.kind === "string" ? params.kind.trim().toLowerCase() : "landmark_building";
+      const kind =
+        rawKind === "pavilion" || rawKind === "gateway" || rawKind === "courtyard_enclosure"
+          ? rawKind
+          : "landmark_building";
+
+      const noMoney = park.getFlag("noMoney");
+      const rawBudget =
+        typeof params.budget === "number"
+          ? clamp(Math.trunc(params.budget), 500, 100_000)
+          : noMoney
+            ? 25_000
+            : clamp(Math.floor(park.cash * 0.15), 500, 15_000);
+      const budget = noMoney ? rawBudget : Math.max(0, Math.min(rawBudget, Math.max(0, park.cash - 3_000)));
+      if (!noMoney && budget < 200) {
+        return {
+          ok: false,
+          error_message: `Skipping structure to protect $300 operating reserve (cash=$${(park.cash / 10).toFixed(2)}).`,
+          walls_placed: 0,
+          roofs_placed: 0,
+        };
+      }
+
+      const sceneryGroupFilter =
+        typeof params.scenery_group === "string" && params.scenery_group.trim().length > 0
+          ? params.scenery_group.trim().toLowerCase()
+          : null;
+      const explicitWall = typeof params.wall_object === "number" ? Math.trunc(params.wall_object) : null;
+      const explicitRoof = typeof params.roof_object === "number" ? Math.trunc(params.roof_object) : null;
+
+      let totalCost = 0;
+      let wallsPlaced = 0;
+      let roofsPlaced = 0;
+      let bannersPlaced = 0;
+      let propsPlaced = 0;
+
+      // --- GATEWAY: Overhead footpath banner + twin gatehouse pillars on both flanks ---
+      if (kind === "gateway") {
+        const tileX = Math.trunc(requireNumber(params, "tile_x"));
+        const tileY = Math.trunc(requireNumber(params, "tile_y"));
+        const tile = map.getTile(tileX, tileY);
+        let fpEl: FootpathElement | null = null;
+        for (let i = 0; i < tile.numElements; i++) {
+          const el = tile.getElement(i);
+          if (el.type === "footpath" && !el.isGhost && !el.isQueue) {
+            fpEl = el;
+            break;
+          }
+        }
+        const baseZ = fpEl ? fpEl.baseZ : resolveSurfaceZ(tileX, tileY, typeof params.z === "number" ? params.z : undefined);
+        // Pick banner direction along the footpath's axis if not specified
+        let dir = typeof params.direction === "number" ? Math.trunc(params.direction) & 3 : 0;
+        if (typeof params.direction !== "number" && fpEl) {
+          if ((fpEl.edges & ((1 << 0) | (1 << 2))) !== 0) dir = 0;
+          else if ((fpEl.edges & ((1 << 1) | (1 << 3))) !== 0) dir = 1;
+        }
+
+        const palette = selectArchitecturePalette(
+          Math.max(1, tileX - 2),
+          Math.max(1, tileY - 2),
+          Math.min(map.size.x - 2, tileX + 2),
+          Math.min(map.size.y - 2, tileY + 2),
+          sceneryGroupFilter,
+          explicitWall,
+          explicitRoof,
+          "building"
+        );
+        const primaryColour =
+          typeof params.primary_colour === "number" ? Math.trunc(params.primary_colour) : palette.primaryColour;
+        const secondaryColour =
+          typeof params.secondary_colour === "number" ? Math.trunc(params.secondary_colour) : palette.secondaryColour;
+
+        // Place overhead footpath banner if tile has a footpath
+        if (fpEl) {
+          const banners = objectManager.getAllObjects("banner");
+          if (banners.length > 0) {
+            const w = tileToWorld(tileX, tileY);
+            const bRes = await executeActionAsync("bannerplace", {
+              x: w.x,
+              y: w.y,
+              z: baseZ,
+              direction: dir,
+              object: banners[0].index,
+              primaryColour,
+            });
+            if (bRes.ok) {
+              bannersPlaced++;
+              totalCost += bRes.cost ?? 0;
+              const bannerId =
+                typeof bRes.result?.bannerIndex === "number" ? (bRes.result.bannerIndex as number) : undefined;
+              const text = typeof params.text === "string" ? params.text.trim() : "";
+              if (bannerId !== undefined && text.length > 0) {
+                await executeActionAsync("bannersetname", { id: bannerId, name: text });
+              }
+            }
+          }
+        }
+
+        // Build twin 1x1 walled + roofed gatehouse towers on both sides perpendicular to path axis
+        const flankDirs = [(dir + 1) & 3, (dir + 3) & 3];
+        const tiers = typeof params.height_tiers === "number" ? clamp(Math.trunc(params.height_tiers), 1, 3) : 2;
+        if (palette.wallIndex !== null) {
+          for (const fd of flankDirs) {
+            const fx = tileX + DirectionDelta[fd].dx;
+            const fy = tileY + DirectionDelta[fd].dy;
+            const fSurf = getSurfaceElement(fx, fy);
+            if (!fSurf || !fSurf.hasOwnership || fSurf.waterHeight > fSurf.baseZ) continue;
+            if (!isTileClearForBuilding(fx, fy)) continue;
+            const fz = fSurf.baseZ;
+            let topZ = fz;
+            for (let edge = 0; edge < 4 && totalCost < budget; edge++) {
+              let curZ = fz;
+              let stepZ = 16;
+              for (let t = 0; t < tiers && totalCost < budget; t++) {
+                const w = tileToWorld(fx, fy);
+                const wRes = await executeActionAsync("wallplace", {
+                  x: w.x,
+                  y: w.y,
+                  z: curZ,
+                  object: palette.wallIndex,
+                  edge,
+                  primaryColour,
+                  secondaryColour,
+                  tertiaryColour: 0,
+                });
+                if (wRes.ok) {
+                  wallsPlaced++;
+                  totalCost += wRes.cost ?? 0;
+                  const cz = findPlacedWallClearanceZ(fx, fy, curZ, edge);
+                  if (cz > curZ) {
+                    stepZ = cz - curZ;
+                    curZ = cz;
+                  } else {
+                    curZ += stepZ;
+                  }
+                  if (curZ > topZ) topZ = curZ;
+                } else {
+                  curZ += stepZ;
+                }
+              }
+            }
+            if (palette.roofIndex !== null && totalCost < budget) {
+              const w = tileToWorld(fx, fy);
+              const rRes = await executeActionAsync("smallsceneryplace", {
+                x: w.x,
+                y: w.y,
+                z: topZ,
+                direction: dir,
+                object: palette.roofIndex,
+                quadrant: 0,
+                primaryColour,
+                secondaryColour,
+                tertiaryColour: 0,
+              });
+              if (rRes.ok) {
+                roofsPlaced++;
+                totalCost += rRes.cost ?? 0;
+              }
+            }
+          }
+        }
+
+        const ok = bannersPlaced > 0 || wallsPlaced > 0 || roofsPlaced > 0;
+        state.recordActivity({
+          method: "build_themed_structure",
+          summary: `Gateway at (${tileX},${tileY}): ${bannersPlaced} banner, ${wallsPlaced} walls, ${roofsPlaced} roofs`,
+          ok,
+          tile_x: tileX,
+          tile_y: tileY,
+          z: baseZ,
+        });
+        return {
+          ok,
+          kind,
+          detected_biome: palette.detectedBiome,
+          wall_name: palette.wallName,
+          roof_name: palette.roofName,
+          banners_placed: bannersPlaced,
+          walls_placed: wallsPlaced,
+          roofs_placed: roofsPlaced,
+          total_cost: totalCost,
+        };
+      }
+
+      // --- RECTANGULAR STRUCTURES: landmark_building, pavilion, courtyard_enclosure ---
+      const x1 = Math.trunc(requireNumber(params, "x1"));
+      const y1 = Math.trunc(requireNumber(params, "y1"));
+      const x2 = Math.trunc(requireNumber(params, "x2"));
+      const y2 = Math.trunc(requireNumber(params, "y2"));
+      const minX = clamp(Math.min(x1, x2), 1, map.size.x - 2);
+      const minY = clamp(Math.min(y1, y2), 1, map.size.y - 2);
+      const maxSpan = kind === "courtyard_enclosure" ? 16 : 6;
+      const maxX = clamp(Math.min(Math.max(x1, x2), minX + maxSpan - 1), minX, map.size.x - 2);
+      const maxY = clamp(Math.min(Math.max(y1, y2), minY + maxSpan - 1), minY, map.size.y - 2);
+
+      const palette = selectArchitecturePalette(
+        minX,
+        minY,
+        maxX,
+        maxY,
+        sceneryGroupFilter,
+        explicitWall,
+        explicitRoof,
+        kind === "courtyard_enclosure" ? "enclosure" : "building"
+      );
+      if (palette.wallIndex === null) {
+        return {
+          ok: false,
+          error_message: "No researched wall/fence scenery objects available in this scenario.",
+          walls_placed: 0,
+          roofs_placed: 0,
+        };
+      }
+
+      const primaryColour =
+        typeof params.primary_colour === "number" ? Math.trunc(params.primary_colour) : palette.primaryColour;
+      const secondaryColour =
+        typeof params.secondary_colour === "number" ? Math.trunc(params.secondary_colour) : palette.secondaryColour;
+      const tiers =
+        typeof params.height_tiers === "number"
+          ? clamp(Math.trunc(params.height_tiers), 1, 4)
+          : kind === "courtyard_enclosure"
+            ? 1
+            : 2;
+
+      // Determine uniform or per-tile base Z & highest obstacle clearance inside footprint
+      let highestWallTopZ = 0;
+      const roofTiles: Array<{ x: number; y: number; roofZ: number }> = [];
+
+      // Choose a single front doorway tile on landmark_building facing nearest footpath
+      let doorwayEdgeKey: string | null = null;
+      if (kind === "landmark_building") {
+        const midX = Math.floor((minX + maxX) / 2);
+        const midY = Math.floor((minY + maxY) / 2);
+        const candidateDoorways = [
+          { x: midX, y: maxY, edge: 1 },
+          { x: midX, y: minY, edge: 3 },
+          { x: maxX, y: midY, edge: 2 },
+          { x: minX, y: midY, edge: 0 },
+        ];
+        for (const cd of candidateDoorways) {
+          const nx = cd.x + DirectionDelta[cd.edge].dx;
+          const ny = cd.y + DirectionDelta[cd.edge].dy;
+          if (tileHasAnyFootpath(nx, ny)) {
+            doorwayEdgeKey = `${cd.x},${cd.y},${cd.edge}`;
+            break;
+          }
+        }
+      }
+
+      for (let x = minX; x <= maxX && totalCost < budget; x++) {
+        for (let y = minY; y <= maxY && totalCost < budget; y++) {
+          const surf = getSurfaceElement(x, y);
+          if (!surf || !surf.hasOwnership || surf.waterHeight > surf.baseZ) continue;
+          const tileZ = surf.baseZ;
+
+          // Collect exterior edges of the rectangle on this tile
+          const outerEdges: number[] = [];
+          if (x === minX) outerEdges.push(0); // -X
+          if (y === maxY) outerEdges.push(1); // +Y
+          if (x === maxX) outerEdges.push(2); // +X
+          if (y === minY) outerEdges.push(3); // -Y
+
+          let tileTopZ = tileZ + 32;
+          let tileWallPlaced = false;
+          for (const edge of outerEdges) {
+            const nx = x + DirectionDelta[edge].dx;
+            const ny = y + DirectionDelta[edge].dy;
+            const insidePath = tileHasAnyFootpath(x, y);
+            const outsidePath = tileHasAnyFootpath(nx, ny);
+
+            // Never wall across a footpath crossing on courtyard_enclosure or pavilion!
+            if (kind === "courtyard_enclosure" && insidePath && outsidePath) continue;
+            if (kind === "pavilion" && (insidePath || outsidePath || tileHasStallFacingEdge(x, y, edge))) {
+              continue;
+            }
+            if (kind === "landmark_building" && !isTileClearForBuilding(x, y)) continue;
+
+            const isDoorway = doorwayEdgeKey === `${x},${y},${edge}`;
+            let curZ = tileZ;
+            let stepZ = 16;
+            for (let t = 0; t < tiers && totalCost < budget; t++) {
+              if (t === 0 && isDoorway) {
+                curZ += stepZ;
+                continue;
+              }
+              const w = tileToWorld(x, y);
+              const wRes = await executeActionAsync("wallplace", {
+                x: w.x,
+                y: w.y,
+                z: curZ,
+                object: palette.wallIndex,
+                edge,
+                primaryColour,
+                secondaryColour,
+                tertiaryColour: 0,
+              });
+              if (wRes.ok) {
+                wallsPlaced++;
+                tileWallPlaced = true;
+                totalCost += wRes.cost ?? 0;
+                const cz = findPlacedWallClearanceZ(x, y, curZ, edge);
+                if (cz > curZ) {
+                  stepZ = cz - curZ;
+                  curZ = cz;
+                } else {
+                  curZ += stepZ;
+                }
+                if (curZ > tileTopZ) tileTopZ = curZ;
+                if (curZ > highestWallTopZ) highestWallTopZ = curZ;
+              } else {
+                curZ += stepZ;
+              }
+            }
+          }
+
+          if (kind !== "courtyard_enclosure") {
+            const maxObsZ = getMaxElementClearanceZ(x, y, tileZ);
+            const roofZ = Math.max(highestWallTopZ || tileTopZ, maxObsZ, tileZ + tiers * 16);
+            if (kind === "pavilion" || isTileClearForBuilding(x, y) || tileWallPlaced) {
+              roofTiles.push({ x, y, roofZ });
+            }
+          }
+        }
+      }
+
+      // Roof landmark buildings & pavilions cleanly
+      if (kind !== "courtyard_enclosure" && palette.roofIndex !== null) {
+        const uniformRoofZ =
+          roofTiles.length > 0 ? Math.max(...roofTiles.map((rt) => rt.roofZ)) : highestWallTopZ;
+        for (const rt of roofTiles) {
+          if (totalCost >= budget) break;
+          const w = tileToWorld(rt.x, rt.y);
+          const rRes = await executeActionAsync("smallsceneryplace", {
+            x: w.x,
+            y: w.y,
+            z: uniformRoofZ,
+            direction: 0,
+            object: palette.roofIndex,
+            quadrant: 0,
+            primaryColour,
+            secondaryColour,
+            tertiaryColour: 0,
+          });
+          if (rRes.ok) {
+            roofsPlaced++;
+            totalCost += rRes.cost ?? 0;
+          }
+        }
+      }
+
+      // Optional focal accent on top/front of a 3x3+ landmark building
+      if (kind === "landmark_building" && palette.focalIndex !== null && totalCost < budget && maxX - minX >= 2 && maxY - minY >= 2) {
+        const cx = Math.floor((minX + maxX) / 2);
+        const cy = Math.floor((minY + maxY) / 2);
+        const topZ = Math.max(highestWallTopZ, resolveSurfaceZ(cx, cy) + tiers * 16) + 16;
+        const w = tileToWorld(cx, cy);
+        const fRes = await executeActionAsync("smallsceneryplace", {
+          x: w.x,
+          y: w.y,
+          z: topZ,
+          direction: 0,
+          object: palette.focalIndex,
+          quadrant: 0,
+          primaryColour,
+          secondaryColour,
+          tertiaryColour: 0,
+        });
+        if (fRes.ok) {
+          propsPlaced++;
+          totalCost += fRes.cost ?? 0;
+        }
+      }
+
+      const ok = wallsPlaced > 0 || roofsPlaced > 0 || propsPlaced > 0;
+      state.recordActivity({
+        method: "build_themed_structure",
+        summary: `${kind} (${minX},${minY})-(${maxX},${maxY}): ${wallsPlaced} walls, ${roofsPlaced} roofs (cost=${totalCost})`,
+        ok,
+        tile_x: Math.floor((minX + maxX) / 2),
+        tile_y: Math.floor((minY + maxY) / 2),
+      });
+
+      return {
+        ok,
+        kind,
+        detected_biome: palette.detectedBiome,
+        wall_object: palette.wallIndex,
+        wall_name: palette.wallName,
+        roof_object: palette.roofIndex,
+        roof_name: palette.roofName,
+        walls_placed: wallsPlaced,
+        roofs_placed: roofsPlaced,
+        props_placed: propsPlaced,
+        total_cost: totalCost,
+        bounds: { min_x: minX, min_y: minY, max_x: maxX, max_y: maxY },
+      };
+    },
+  };
+}
+
+function findPlacedWallClearanceZ(tx: number, ty: number, baseZ: number, edge: number): number {
+  const tile = map.getTile(tx, ty);
+  for (let i = 0; i < tile.numElements; i++) {
+    const el = tile.getElement(i);
+    if (el.type === "wall" && !el.isGhost && el.baseZ === baseZ && el.direction === edge) {
+      return el.clearanceZ;
+    }
+  }
+  return baseZ + 16;
+}
+
+function tileHasAnyFootpath(tx: number, ty: number): boolean {
+  if (tx < 0 || ty < 0 || tx >= map.size.x || ty >= map.size.y) return false;
+  const tile = map.getTile(tx, ty);
+  for (let i = 0; i < tile.numElements; i++) {
+    const el = tile.getElement(i);
+    if (!el.isGhost && (el.type === "footpath" || el.type === "entrance")) return true;
+  }
+  return false;
+}
+
+function tileHasStallFacingEdge(tx: number, ty: number, edge: number): boolean {
+  const tile = map.getTile(tx, ty);
+  for (let i = 0; i < tile.numElements; i++) {
+    const el = tile.getElement(i);
+    if (el.type === "track" && !el.isGhost) {
+      const ride = map.getRide(el.ride);
+      if (ride && (ride.classification === "stall" || ride.classification === "facility")) {
+        if ((el.direction & 3) === edge) return true;
+      }
+    }
+  }
+  return false;
+}
+
+function isTileClearForBuilding(tx: number, ty: number): boolean {
+  if (tx < 1 || ty < 1 || tx >= map.size.x - 1 || ty >= map.size.y - 1) return false;
+  const tile = map.getTile(tx, ty);
+  for (let i = 0; i < tile.numElements; i++) {
+    const el = tile.getElement(i);
+    if (el.isGhost || el.type === "surface" || el.type === "wall") continue;
+    return false;
+  }
+  return true;
+}
+
+function getMaxElementClearanceZ(tx: number, ty: number, fallbackZ: number): number {
+  const tile = map.getTile(tx, ty);
+  let maxZ = fallbackZ;
+  for (let i = 0; i < tile.numElements; i++) {
+    const el = tile.getElement(i);
+    if (el.isGhost || el.type === "surface" || el.type === "wall") continue;
+    if (el.clearanceZ > maxZ) maxZ = el.clearanceZ;
+  }
+  return maxZ;
+}
+
+function selectArchitecturePalette(
+  minX: number,
+  minY: number,
+  maxX: number,
+  maxY: number,
+  sceneryGroupFilter: string | null,
+  explicitWall: number | null,
+  explicitRoof: number | null,
+  purpose: "building" | "enclosure"
+): {
+  detectedBiome: "desert" | "snow" | "temperate";
+  wallIndex: number | null;
+  wallName: string | null;
+  roofIndex: number | null;
+  roofName: string | null;
+  focalIndex: number | null;
+  primaryColour: number;
+  secondaryColour: number;
+} {
+  let sandTiles = 0;
+  let snowTiles = 0;
+  let grassTiles = 0;
+  for (let x = minX; x <= maxX; x++) {
+    for (let y = minY; y <= maxY; y++) {
+      const surf = getSurfaceElement(x, y);
+      if (!surf || !surf.hasOwnership) continue;
+      try {
+        const sObj = objectManager.getObject("terrain_surface", surf.surfaceStyle);
+        const sLabel = `${sObj?.name ?? ""} ${sObj?.identifier ?? ""}`.toLowerCase();
+        if (sLabel.includes("sand")) sandTiles++;
+        else if (sLabel.includes("ice") || sLabel.includes("snow")) snowTiles++;
+        else grassTiles++;
+      } catch {
+        grassTiles++;
+      }
+    }
+  }
+  const detectedBiome: "desert" | "snow" | "temperate" =
+    sandTiles > grassTiles && sandTiles >= snowTiles
+      ? "desert"
+      : snowTiles > grassTiles && snowTiles > sandTiles
+        ? "snow"
+        : "temperate";
+
+  const groupByItemId = new Map<string, string[]>();
+  try {
+    for (const grp of objectManager.getAllObjects("scenery_group")) {
+      for (const id of grp.items) {
+        const arr = groupByItemId.get(id);
+        if (arr) arr.push(grp.name);
+        else groupByItemId.set(id, [grp.name]);
+      }
+    }
+  } catch {
+    // ignore
+  }
+
+  let wallIndex: number | null = explicitWall;
+  let wallName: string | null = null;
+  if (wallIndex !== null) {
+    try {
+      wallName = objectManager.getObject("wall", wallIndex)?.name ?? null;
+    } catch {
+      wallName = null;
+    }
+  } else {
+    let bestScore = -1e9;
+    for (const w of objectManager.getAllObjects("wall")) {
+      if (!park.research.isObjectResearched("wall", w.index)) continue;
+      const groups = groupByItemId.get(w.identifier) ?? [];
+      const label = `${w.name} ${w.identifier} ${groups.join(" ")}`.toLowerCase();
+      let score = 0;
+      if (sceneryGroupFilter && groups.some((g) => g.toLowerCase().includes(sceneryGroupFilter))) {
+        score += 100;
+      }
+      const isFenceOrHedge =
+        label.includes("fence") ||
+        label.includes("hedge") ||
+        label.includes("railing") ||
+        label.includes("barbed") ||
+        label.includes("chain") ||
+        label.includes("post") ||
+        label.includes("rope");
+      const isDoorOrGate = label.includes("door") || label.includes("gate") || label.includes("sign");
+      const isSolidWall =
+        label.includes("wall") ||
+        label.includes("brick") ||
+        label.includes("stone") ||
+        label.includes("castle") ||
+        label.includes("timber") ||
+        label.includes("mud") ||
+        label.includes("adobe") ||
+        label.includes("sandstone") ||
+        label.includes("roman") ||
+        label.includes("egypt") ||
+        label.includes("glass") ||
+        label.includes("corrugated") ||
+        label.includes("log");
+
+      if (purpose === "building") {
+        if (isSolidWall) score += 40;
+        if (isFenceOrHedge) score -= 25;
+        if (isDoorOrGate) score -= 40;
+      } else {
+        if (isFenceOrHedge) score += 35;
+        if (isSolidWall) score += 15;
+        if (isDoorOrGate) score -= 40;
+      }
+
+      if (detectedBiome === "desert") {
+        if (
+          label.includes("egypt") ||
+          label.includes("sand") ||
+          label.includes("mud") ||
+          label.includes("adobe") ||
+          label.includes("brick") ||
+          label.includes("stone") ||
+          label.includes("roman") ||
+          label.includes("mine") ||
+          label.includes("wood")
+        ) {
+          score += 20;
+        }
+        if (label.includes("ice") || label.includes("snow")) score -= 50;
+      } else if (detectedBiome === "snow") {
+        if (label.includes("snow") || label.includes("ice") || label.includes("log") || label.includes("stone")) {
+          score += 20;
+        }
+      } else {
+        if (label.includes("wood") || label.includes("brick") || label.includes("stone") || label.includes("castle")) {
+          score += 15;
+        }
+        if (label.includes("ice") || label.includes("snow")) score -= 30;
+      }
+
+      if (score > bestScore) {
+        bestScore = score;
+        wallIndex = w.index;
+        wallName = w.name;
+      }
+    }
+  }
+
+  let roofIndex: number | null = explicitRoof;
+  let roofName: string | null = null;
+  let focalIndex: number | null = null;
+  if (roofIndex !== null) {
+    try {
+      roofName = objectManager.getObject("small_scenery", roofIndex)?.name ?? null;
+    } catch {
+      roofName = null;
+    }
+  }
+
+  let bestRoofScore = -1e9;
+  for (const s of objectManager.getAllObjects("small_scenery")) {
+    if (!park.research.isObjectResearched("small_scenery", s.index)) continue;
+    const groups = groupByItemId.get(s.identifier) ?? [];
+    const label = `${s.name} ${s.identifier} ${groups.join(" ")}`.toLowerCase();
+    if (
+      focalIndex === null &&
+      (label.includes("statue") ||
+        label.includes("fountain") ||
+        label.includes("obelisk") ||
+        label.includes("lamp") ||
+        label.includes("lantern") ||
+        label.includes("torch"))
+    ) {
+      focalIndex = s.index;
+    }
+    if (roofIndex !== null) continue;
+    const isRoof =
+      label.includes("roof") ||
+      label.includes("canopy") ||
+      label.includes("awning") ||
+      label.includes("thatch") ||
+      label.includes("dome") ||
+      label.includes("battlement") ||
+      label.includes("crenellation") ||
+      label.includes("pagoda");
+    if (!isRoof) continue;
+
+    let score = 20;
+    if (sceneryGroupFilter && groups.some((g) => g.toLowerCase().includes(sceneryGroupFilter))) {
+      score += 100;
+    }
+    // Prefer flat/full roofs over half/corner pieces for clean uniform coverage
+    if (label.includes("corner") || label.includes("slope") || label.includes("half")) score -= 10;
+    if (label.includes("flat") || label.includes("tile") || label.includes("wood") || label.includes("corrugated")) {
+      score += 12;
+    }
+    if (detectedBiome === "desert" && (label.includes("egypt") || label.includes("sand") || label.includes("roman") || label.includes("tile"))) {
+      score += 15;
+    }
+    if (score > bestRoofScore) {
+      bestRoofScore = score;
+      roofIndex = s.index;
+      roofName = s.name;
+    }
+  }
+
+  // Biome-harmonious building colors
+  const primaryColour = detectedBiome === "desert" ? 20 : detectedBiome === "snow" ? 2 : 14;
+  const secondaryColour = detectedBiome === "desert" ? 22 : detectedBiome === "snow" ? 1 : 2;
+
+  return {
+    detectedBiome,
+    wallIndex,
+    wallName,
+    roofIndex,
+    roofName,
+    focalIndex,
+    primaryColour,
+    secondaryColour,
   };
 }
