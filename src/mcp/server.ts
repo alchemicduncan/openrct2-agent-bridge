@@ -112,9 +112,16 @@ export function createOpenRCT2McpServer(clientOrOptions?: OpenRCT2Client | OpenR
   // --- Park, Finances, Research & Marketing ---
   server.tool(
     "get_park_summary",
-    "Get comprehensive park overview: cash, loan, park rating, guests, entrance fee, scenario objective & status, weather, and recent park messages.",
+    "Get comprehensive park overview: cash, loan, park rating, guests, entrance fee, scenario objective + live objective_progress tracker, weather, and recent park messages.",
     {},
     async () => callBridge("get_park_summary", {})
+  );
+
+  server.tool(
+    "get_objective_progress",
+    "Get exact real-time scenario objective progress: objective_type, human-readable summary, current_value vs target_value, percent_complete, months_remaining & urgency, park_rating vs required minimum, soft_cap_gap (for guest goals), qualifying vs non_qualifying_coasters (for coaster goals), loan_repaid status, and concrete recommended_actions to win the scenario before the deadline!",
+    {},
+    async () => callBridge("get_objective_progress", {})
   );
 
   server.tool(

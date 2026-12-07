@@ -2,6 +2,7 @@ import {
   ExpenditureTypes,
   MarketingCampaignCode,
   ParkParameterCode,
+  RIDE_TYPE_CATALOG,
   ResearchCategoryBit,
   tileToWorld,
   type MarketingCampaignName,
@@ -10,6 +11,8 @@ import {
 import { JsonRpcErrorCode } from "../../protocol/jsonrpc.js";
 import type {
   FinancesResult,
+  ObjectiveCoasterStatus,
+  ObjectiveProgressResult,
   ParkSummaryResult,
   ResearchItemInfo,
   ResearchResult,
@@ -50,6 +53,254 @@ function mapResearchItem(item: ResearchItem): ResearchItemInfo {
   };
 }
 
+function safeMonthlyNet(expType: ExpenditureType): number {
+  try {
+    const arr = park.getMonthlyExpenditure(expType);
+    if (!arr || arr.length === 0) return 0;
+    // Use current month if non-zero, otherwise most recent completed month
+    return Math.abs(arr[0]) > 0 ? arr[0] : (arr[1] ?? 0);
+  } catch {
+    return 0;
+  }
+}
+
+export function buildObjectiveProgress(): ObjectiveProgressResult {
+  const obj = scenario.objective;
+  const objType = obj.type;
+  const status = scenario.status;
+  const rating = park.rating;
+  const monthsElapsed = date.monthsElapsed;
+
+  const hasDeadline = objType === "guestsBy" || objType === "parkValueBy";
+  const deadlineYear = hasDeadline ? obj.year : null;
+  const monthsRemaining = hasDeadline ? Math.max(0, obj.year * 8 - monthsElapsed) : null;
+
+  let urgency: ObjectiveProgressResult["urgency"] = "none";
+  if (status === "completed") urgency = "completed";
+  else if (status === "failed") urgency = "failed";
+  else if (monthsRemaining !== null) {
+    if (monthsRemaining === 0) urgency = "overdue";
+    else if (monthsRemaining <= 3) urgency = "urgent";
+    else if (monthsRemaining <= 8) urgency = "approaching";
+    else urgency = "plenty";
+  }
+
+  let currentValue = 0;
+  let targetValue = 1;
+  let minRequiredRating: number | null = null;
+  let summary = "";
+  const recommended: string[] = [];
+  let qualifyingCoasters: ObjectiveCoasterStatus[] | undefined;
+  let nonQualifyingCoasters: ObjectiveCoasterStatus[] | undefined;
+  let softCapGap: number | undefined;
+  let loanRepaid: boolean | undefined;
+
+  const evaluateCoasters = (minExc: number, minLen: number) => {
+    const q: ObjectiveCoasterStatus[] = [];
+    const nq: ObjectiveCoasterStatus[] = [];
+    for (const r of map.rides) {
+      const meta = RIDE_TYPE_CATALOG[r.type];
+      if (!meta || meta.category !== "rollercoaster") continue;
+      const reasons: string[] = [];
+      if (r.status !== "open") reasons.push(`status=${r.status}`);
+      if (r.excitement < 0) reasons.push("unrated");
+      else if (r.excitement < minExc) reasons.push(`excitement ${r.excitement} < ${minExc}`);
+      if (minLen > 0 && r.rideLength < minLen) reasons.push(`length ${r.rideLength}m < ${minLen}m`);
+      const entry: ObjectiveCoasterStatus = {
+        ride_id: r.id,
+        name: r.name,
+        status: r.status,
+        excitement: r.excitement,
+        length: r.rideLength,
+        qualifies: reasons.length === 0,
+        reason: reasons.length > 0 ? reasons.join(", ") : undefined,
+      };
+      if (entry.qualifies) q.push(entry);
+      else nq.push(entry);
+    }
+    qualifyingCoasters = q;
+    nonQualifyingCoasters = nq;
+    return { q, nq };
+  };
+
+  switch (objType) {
+    case "guestsBy": {
+      currentValue = park.guests;
+      targetValue = obj.guests;
+      minRequiredRating = 600;
+      softCapGap = Math.max(0, targetValue - park.suggestedGuestMaximum);
+      summary = `Have ${targetValue} guests by end of Oct Year ${obj.year} with Park Rating >= 600 (currently ${currentValue}/${targetValue} guests, rating ${rating}, ${monthsRemaining} months left).`;
+      if (rating < 650) {
+        recommended.push(`URGENT: Park rating is ${rating} (need >= 600). Check get_guest_summary & audit_park_hygiene to fix litter, lost guests, or queues immediately!`);
+      }
+      if (softCapGap > 0) {
+        recommended.push(`Soft guest cap (${park.suggestedGuestMaximum}) is ${softCapGap} below target (${targetValue}): build more distinct open rides & coasters (+35 flat / +70 coaster soft cap each).`);
+      }
+      if (monthsRemaining !== null && monthsRemaining <= 6 && currentValue < targetValue) {
+        recommended.push("Final stretch! Launch simultaneous marketing campaigns (`park_advert` + `half_price_park_entry` or `free_ride`) via start_marketing to surge guest count past target!");
+      }
+      break;
+    }
+    case "guestsAndRating": {
+      currentValue = park.guests;
+      targetValue = obj.guests;
+      minRequiredRating = 700;
+      softCapGap = Math.max(0, targetValue - park.suggestedGuestMaximum);
+      summary = `Reach ${targetValue} guests WITHOUT letting Park Rating drop below 700 at any time (currently ${currentValue}/${targetValue} guests, rating ${rating}).`;
+      if (rating < 750) {
+        recommended.push(`CRITICAL: Park rating is ${rating} — NEVER let it dip below 700 or the scenario fails! Fix any litter, lost guests, or breakdowns immediately.`);
+      }
+      if (softCapGap > 0) {
+        recommended.push(`Expand ride variety to raise soft guest cap (${park.suggestedGuestMaximum} -> ${targetValue}) and run park marketing campaigns.`);
+      }
+      break;
+    }
+    case "parkValueBy": {
+      currentValue = park.value;
+      targetValue = obj.parkValue;
+      summary = `Reach Park Value $${(targetValue / 10).toFixed(0)} by end of Oct Year ${obj.year} (currently $${(currentValue / 10).toFixed(0)} / $${(targetValue / 10).toFixed(0)}, ${monthsRemaining} months left).`;
+      if (currentValue < targetValue) {
+        recommended.push("Build fresh high-excitement coasters (pre-built or custom) — new coasters contribute maximum Park Value while older rides depreciate.");
+      }
+      if (monthsRemaining !== null && monthsRemaining <= 6 && currentValue < targetValue) {
+        recommended.push("Final sprint: invest available cash/loan into 1-2 fresh high-excitement coasters before October!");
+      }
+      break;
+    }
+    case "repayLoanAndParkValue": {
+      currentValue = park.value;
+      targetValue = obj.parkValue;
+      loanRepaid = park.bankLoan === 0;
+      summary = `Repay loan ($${(park.bankLoan / 10).toFixed(0)} remaining) AND reach Park Value $${(targetValue / 10).toFixed(0)} (currently $${(currentValue / 10).toFixed(0)}).`;
+      if (currentValue < targetValue) {
+        recommended.push("Build profitable high-excitement rides/coasters to boost Park Value and cash flow.");
+      }
+      if (!loanRepaid) {
+        recommended.push(`Repay remaining bank loan ($${(park.bankLoan / 10).toFixed(0)}) via set_loan(0) once cash reserves allow.`);
+      }
+      break;
+    }
+    case "monthlyRideIncome": {
+      const rideIncome = Math.abs(safeMonthlyNet("ride_tickets"));
+      currentValue = rideIncome;
+      targetValue = obj.monthlyIncome;
+      summary = `Achieve monthly ride ticket income of $${(targetValue / 10).toFixed(0)} (recent: $${(currentValue / 10).toFixed(0)}).`;
+      if (currentValue < targetValue) {
+        recommended.push("Build high-capacity, high-excitement rides (multi-train coasters, Go-Karts in Race Mode, Log Flume), optimize dispatch flags, charge near excitement ceiling, and market the park for full queues!");
+      }
+      break;
+    }
+    case "monthlyFoodIncome": {
+      const foodProfit =
+        Math.abs(safeMonthlyNet("food_drink_sales")) +
+        Math.abs(safeMonthlyNet("shop_sales")) -
+        Math.abs(safeMonthlyNet("food_drink_stock")) -
+        Math.abs(safeMonthlyNet("shop_stock"));
+      currentValue = Math.max(0, foodProfit);
+      targetValue = obj.monthlyIncome;
+      summary = `Achieve monthly food/merchandise profit of $${(targetValue / 10).toFixed(0)} (recent: $${(currentValue / 10).toFixed(0)}).`;
+      if (currentValue < targetValue) {
+        recommended.push("Grow guest count and place varied food, drink, souvenir, and Info Kiosk stalls across every busy zone with healthy markups.");
+      }
+      break;
+    }
+    case "10Rollercoasters": {
+      const minExc = obj.excitement > 0 ? obj.excitement : 600;
+      const { q, nq } = evaluateCoasters(minExc, 0);
+      currentValue = q.length;
+      targetValue = 10;
+      summary = `Build 10 different roller coasters with Excitement >= ${(minExc / 100).toFixed(2)} (currently ${q.length}/10 qualifying).`;
+      if (nq.length > 0) {
+        recommended.push(`Fix or decorate ${nq.length} non-qualifying coaster(s): ${nq.slice(0, 3).map((c) => `${c.name} (${c.reason})`).join("; ")}.`);
+      }
+      if (q.length < 10) {
+        recommended.push(`Build ${10 - q.length} more distinct roller coasters with Excitement >= ${(minExc / 100).toFixed(2)} (use list_prebuilt_track_designs(min_excitement=${minExc}, affordable_only=true) or custom coasters + decorate_ride!).`);
+      }
+      break;
+    }
+    case "10RollercoastersLength": {
+      const minExc = obj.excitement > 0 ? obj.excitement : 700;
+      const minLen = obj.length;
+      const { q, nq } = evaluateCoasters(minExc, minLen);
+      currentValue = q.length;
+      targetValue = 10;
+      summary = `Build 10 roller coasters with Length >= ${minLen}m and Excitement >= ${(minExc / 100).toFixed(2)} (currently ${q.length}/10 qualifying).`;
+      if (nq.length > 0) {
+        recommended.push(`Fix or replace ${nq.length} non-qualifying coaster(s): ${nq.slice(0, 3).map((c) => `${c.name} (${c.reason})`).join("; ")}.`);
+      }
+      if (q.length < 10) {
+        recommended.push(`Build ${10 - q.length} more long high-excitement coasters (>= ${minLen}m, Excitement >= ${(minExc / 100).toFixed(2)}).`);
+      }
+      break;
+    }
+    case "finish5Rollercoasters": {
+      const minExc = obj.excitement > 0 ? obj.excitement : 600;
+      const { q, nq } = evaluateCoasters(minExc, 0);
+      currentValue = q.length;
+      targetValue = 5;
+      summary = `Finish 5 roller coasters with Excitement >= ${(minExc / 100).toFixed(2)} (currently ${q.length}/5 qualifying).`;
+      if (nq.length > 0) {
+        recommended.push(`Complete/open existing coasters: ${nq.slice(0, 3).map((c) => `${c.name} (${c.reason})`).join("; ")}.`);
+      }
+      break;
+    }
+    case "buildTheBest": {
+      const { q } = evaluateCoasters(1, 0);
+      const best = q.reduce((max, c) => (c.excitement > max ? c.excitement : max), 0);
+      currentValue = best;
+      targetValue = Math.max(800, best);
+      summary = `Build the best ride you can! Current top coaster Excitement: ${(best / 100).toFixed(2)}.`;
+      recommended.push("Design a flagship themed coaster with loops/helices/steep drops, multi-train block sections, and lush surrounding scenery.");
+      break;
+    }
+    case "haveFun":
+    default: {
+      currentValue = rating;
+      targetValue = 900;
+      summary = `Sandbox / Have Fun objective — focus on themed lands, varied coasters, high guest happiness, and 900+ Park Rating (currently ${rating}).`;
+      recommended.push("Expand into distinct themed areas leveraging existing terrain, keep hygiene spotless, and maintain 900+ Park Rating.");
+      break;
+    }
+  }
+
+  const remaining = Math.max(0, targetValue - currentValue);
+  let pct = targetValue > 0 ? Math.min(100, Math.round((currentValue / targetValue) * 100)) : 100;
+  if (objType === "repayLoanAndParkValue" && !loanRepaid) {
+    pct = Math.min(pct, 90);
+  }
+  const ratingOk = minRequiredRating === null || rating >= minRequiredRating;
+
+  if (status === "completed") {
+    recommended.length = 0;
+    recommended.push("Scenario objective COMPLETED! Keep expanding themed areas, refining rides, and growing your park.");
+  }
+
+  return {
+    scenario_name: scenario.name,
+    scenario_status: status,
+    objective_type: objType,
+    summary,
+    current_value: currentValue,
+    target_value: targetValue,
+    remaining,
+    percent_complete: pct,
+    has_deadline: hasDeadline,
+    deadline_year: deadlineYear,
+    months_remaining: monthsRemaining,
+    urgency,
+    park_rating: rating,
+    min_required_rating: minRequiredRating,
+    rating_ok: ratingOk,
+    suggested_guest_maximum: softCapGap !== undefined ? park.suggestedGuestMaximum : undefined,
+    soft_cap_gap: softCapGap,
+    bank_loan: loanRepaid !== undefined ? park.bankLoan : undefined,
+    loan_repaid: loanRepaid,
+    qualifying_coasters: qualifyingCoasters,
+    non_qualifying_coasters: nonQualifyingCoasters,
+    recommended_actions: recommended,
+  };
+}
+
 export function buildParkSummary(): ParkSummaryResult {
   const messages = (park.messages ?? []).slice(0, 15).map((m) => ({
     type: m.type,
@@ -61,6 +312,7 @@ export function buildParkSummary(): ParkSummaryResult {
   }));
 
   const staffCount = map.getAllEntities("staff").length;
+  const objectiveProgress = buildObjectiveProgress();
 
   return {
     park_name: park.name,
@@ -76,6 +328,7 @@ export function buildParkSummary(): ParkSummaryResult {
       park_value: scenario.objective.parkValue,
       monthly_income: scenario.objective.monthlyIncome,
     },
+    objective_progress: objectiveProgress,
     date: getGameDateInfo(),
     cash: park.cash,
     bank_loan: park.bankLoan,
@@ -108,6 +361,11 @@ export function createParkHandlers(state: BridgeState) {
     get_park_summary(): ParkSummaryResult {
       state.requireReadable();
       return buildParkSummary();
+    },
+
+    get_objective_progress(): ObjectiveProgressResult {
+      state.requireReadable();
+      return buildObjectiveProgress();
     },
 
     get_finances(): FinancesResult {

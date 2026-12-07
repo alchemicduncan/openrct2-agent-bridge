@@ -603,6 +603,12 @@ describe("Real OpenRCT2 Headless E2E Tests", () => {
           // 8. Verify REAL pre-built .TD6 track design parsing + zero-collision placement!
           // First top up bank loan to max so the E2E park has enough cash for a 3rd coaster!
           const parkBeforePrebuilt = await client.invoke("get_park_summary", {});
+      expect(parkBeforePrebuilt.objective_progress).toBeDefined();
+      expect(parkBeforePrebuilt.objective_progress!.summary.length).toBeGreaterThan(10);
+      const objProg = await client.invoke("get_objective_progress", {});
+      expect(objProg.objective_type).toBe(parkBeforePrebuilt.objective.type);
+      expect(objProg.percent_complete).toBeGreaterThanOrEqual(0);
+      expect(objProg.recommended_actions.length).toBeGreaterThan(0);
           if (parkBeforePrebuilt.max_bank_loan > parkBeforePrebuilt.bank_loan) {
             await client.invoke("set_loan", { amount: parkBeforePrebuilt.max_bank_loan });
           }

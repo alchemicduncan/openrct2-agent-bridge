@@ -74,12 +74,48 @@ export interface ParkMessageInfo {
   is_archived: boolean;
 }
 
+export interface ObjectiveCoasterStatus {
+  ride_id: number;
+  name: string;
+  status: string;
+  excitement: number;
+  length: number;
+  qualifies: boolean;
+  reason?: string;
+}
+
+export interface ObjectiveProgressResult {
+  scenario_name: string;
+  scenario_status: string;
+  objective_type: string;
+  summary: string;
+  current_value: number;
+  target_value: number;
+  remaining: number;
+  percent_complete: number;
+  has_deadline: boolean;
+  deadline_year: number | null;
+  months_remaining: number | null;
+  urgency: "none" | "plenty" | "approaching" | "urgent" | "overdue" | "completed" | "failed";
+  park_rating: number;
+  min_required_rating: number | null;
+  rating_ok: boolean;
+  suggested_guest_maximum?: number;
+  soft_cap_gap?: number;
+  bank_loan?: number;
+  loan_repaid?: boolean;
+  qualifying_coasters?: ObjectiveCoasterStatus[];
+  non_qualifying_coasters?: ObjectiveCoasterStatus[];
+  recommended_actions: string[];
+}
+
 export interface ParkSummaryResult {
   park_name: string;
   scenario_name: string;
   scenario_details: string;
   scenario_status: string;
   objective: ScenarioObjectiveInfo;
+  objective_progress?: ObjectiveProgressResult;
   date: GameDateInfo;
   cash: number;
   bank_loan: number;
@@ -502,6 +538,7 @@ export interface BridgeMethodMap {
 
   // Park, Scenario, Finances, Research & Marketing
   get_park_summary: { params: Record<string, never>; result: ParkSummaryResult };
+  get_objective_progress: { params: Record<string, never>; result: ObjectiveProgressResult };
   get_finances: { params: Record<string, never>; result: FinancesResult };
   get_research: { params: Record<string, never>; result: ResearchResult };
   set_park_open: { params: { open: boolean }; result: ActionOutcome };
