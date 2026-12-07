@@ -268,11 +268,24 @@ export function buildObjectiveProgress(): ObjectiveProgressResult {
   if (objType === "repayLoanAndParkValue" && !loanRepaid) {
     pct = Math.min(pct, 90);
   }
-  const ratingOk = minRequiredRating === null || rating >= minRequiredRating;
+  const ratingOk = minRequiredRating === null ? rating >= 700 : rating >= minRequiredRating;
+  const ratingHealth: ObjectiveProgressResult["park_rating_health"] =
+    rating >= 850 ? "excellent" : rating >= 750 ? "good" : rating >= 650 ? "warning" : "critical";
+
+  // Universal Park Rating guard (applies to EVERY scenario — high rating multiplies guest spawns & prevents failure!)
+  if (rating < 750 && status === "inProgress") {
+    recommended.unshift(
+      `PARK RATING ${ratingHealth.toUpperCase()} (${rating}/999, target 800+): Pause new builds and immediately check get_guest_summary() + audit_park_hygiene() to fix trapped/lost guests, litter/vomit, broken rides, vandalized paths, or unhappy guests!`
+    );
+  } else if (rating < 850 && status === "inProgress") {
+    recommended.push(
+      `Park rating is ${rating}/999 — keep pushing toward 850–999 (spotless paths, zero lost guests, happy guests, fast queues, and active Entertainers/Handymen/Mechanics).`
+    );
+  }
 
   if (status === "completed") {
     recommended.length = 0;
-    recommended.push("Scenario objective COMPLETED! Keep expanding themed areas, refining rides, and growing your park.");
+    recommended.push("Scenario objective COMPLETED! Keep Park Rating 850–999 while expanding themed areas and refining rides.");
   }
 
   return {
@@ -289,6 +302,7 @@ export function buildObjectiveProgress(): ObjectiveProgressResult {
     months_remaining: monthsRemaining,
     urgency,
     park_rating: rating,
+    park_rating_health: ratingHealth,
     min_required_rating: minRequiredRating,
     rating_ok: ratingOk,
     suggested_guest_maximum: softCapGap !== undefined ? park.suggestedGuestMaximum : undefined,

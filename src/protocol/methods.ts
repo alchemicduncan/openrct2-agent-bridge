@@ -98,6 +98,7 @@ export interface ObjectiveProgressResult {
   months_remaining: number | null;
   urgency: "none" | "plenty" | "approaching" | "urgent" | "overdue" | "completed" | "failed";
   park_rating: number;
+  park_rating_health?: "excellent" | "good" | "warning" | "critical";
   min_required_rating: number | null;
   rating_ok: boolean;
   suggested_guest_maximum?: number;
