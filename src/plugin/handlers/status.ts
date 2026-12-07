@@ -31,6 +31,7 @@ export function createStatusHandlers(state: BridgeState, events: EventRingBuffer
         has_ui: hasUi(),
         date: getGameDateInfo(),
         scenario_status: scenario.status,
+        park_rating_warning_days: scenario.parkRatingWarningDays,
         bridge: state.getConfig(),
       };
     },
@@ -55,7 +56,7 @@ export function createStatusHandlers(state: BridgeState, events: EventRingBuffer
 
     async set_speed(params: Record<string, unknown>) {
       state.requireTimeControl();
-      const speed = clamp(Math.trunc(requireNumber(params, "speed")), 0, 4);
+      const speed = clamp(Math.trunc(requireNumber(params, "speed")), 1, 8);
       const outcome = await executeActionAsync("gamesetspeed", { speed });
       state.recordActivity({
         method: "set_speed",
@@ -81,8 +82,9 @@ export function createStatusHandlers(state: BridgeState, events: EventRingBuffer
       }
 
       const pauseAfter = params.pause_after !== false;
+      const stopOnScenarioEnd = params.stop_on_scenario_end !== false;
       const desiredSpeed =
-        typeof params.speed === "number" ? clamp(Math.trunc(params.speed), 0, 4) : undefined;
+        typeof params.speed === "number" ? clamp(Math.trunc(params.speed), 1, 8) : undefined;
 
       const prevSpeed = context.gameSpeed;
       const startEventSeq = events.getLatestSeq();
@@ -90,18 +92,35 @@ export function createStatusHandlers(state: BridgeState, events: EventRingBuffer
       activeStepInProgress = true;
 
       try {
+        if (stopOnScenarioEnd && scenario.status !== "inProgress") {
+          return {
+            ticks_advanced: 0,
+            days_advanced: 0,
+            paused: context.paused,
+            game_speed: context.gameSpeed,
+            scenario_status: scenario.status,
+            stopped_by_scenario_end: true,
+            park_summary: buildParkSummary(),
+            events: events.getSince(startEventSeq),
+          };
+        }
+
         if (desiredSpeed !== undefined && desiredSpeed !== prevSpeed) {
           await executeActionAsync("gamesetspeed", { speed: desiredSpeed });
         }
 
-        const result = await new Promise<{ ticksAdvanced: number; daysAdvanced: number }>((resolve) => {
+        const result = await new Promise<{
+          ticksAdvanced: number;
+          daysAdvanced: number;
+          stoppedByScenarioEnd: boolean;
+        }>((resolve) => {
           let daysCount = 0;
           let ticksCount = 0;
           let finished = false;
           let tickSub: IDisposable | null = null;
           let daySub: IDisposable | null = null;
 
-          const finish = () => {
+          const finish = (stoppedByScenarioEnd = false) => {
             if (finished) return;
             finished = true;
             if (tickSub) tickSub.dispose();
@@ -109,20 +128,29 @@ export function createStatusHandlers(state: BridgeState, events: EventRingBuffer
             resolve({
               ticksAdvanced: Math.max(ticksCount, date.ticksElapsed - startTicks),
               daysAdvanced: daysCount,
+              stoppedByScenarioEnd,
             });
           };
 
           tickSub = context.subscribe("interval.tick", () => {
             ticksCount++;
+            if (stopOnScenarioEnd && scenario.status !== "inProgress") {
+              finish(true);
+              return;
+            }
             if (targetTicks !== undefined && ticksCount >= targetTicks) {
-              finish();
+              finish(false);
             }
           });
 
           daySub = context.subscribe("interval.day", () => {
             daysCount++;
+            if (stopOnScenarioEnd && scenario.status !== "inProgress") {
+              finish(true);
+              return;
+            }
             if (targetDays !== undefined && daysCount >= targetDays) {
-              finish();
+              finish(false);
             }
           });
 
@@ -141,7 +169,7 @@ export function createStatusHandlers(state: BridgeState, events: EventRingBuffer
         const stepEvents = events.getSince(startEventSeq);
         state.recordActivity({
           method: "step_simulation",
-          summary: `Stepped ${result.ticksAdvanced}t / ${result.daysAdvanced}d`,
+          summary: `Stepped ${result.ticksAdvanced}t / ${result.daysAdvanced}d${result.stoppedByScenarioEnd ? ` (${scenario.status})` : ""}`,
           ok: true,
         });
 
@@ -150,6 +178,8 @@ export function createStatusHandlers(state: BridgeState, events: EventRingBuffer
           days_advanced: result.daysAdvanced,
           paused: context.paused,
           game_speed: context.gameSpeed,
+          scenario_status: scenario.status,
+          stopped_by_scenario_end: result.stoppedByScenarioEnd,
           park_summary: buildParkSummary(),
           events: stepEvents,
         };

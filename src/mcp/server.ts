@@ -82,21 +82,22 @@ export function createOpenRCT2McpServer(clientOrOptions?: OpenRCT2Client | OpenR
 
   server.tool(
     "set_speed",
-    "Set simulation speed 0..4 (0=normal, 1=fast, 2=turbo, 3=super, 4=hyper). Requires time control permission.",
+    "Set simulation speed 1..4 (1=1x normal, 2=2x fast, 3=4x turbo, 4=8x hyper; 5..8 with debugging tools enabled). Requires time control permission.",
     {
-      speed: z.number().int().min(0).max(4).describe("Game speed 0..4"),
+      speed: z.number().int().min(1).max(8).describe("Game speed 1..8 (1=normal, 2=2x, 3=4x, 4=8x)"),
     },
     async (args) => callBridge("set_speed", args)
   );
 
   server.tool(
     "step_simulation",
-    "Advance simulation by N ticks or N in-game days and return updated park summary plus events. Requires time control permission (default ON in headless, opt-in in GUI).",
+    "Advance simulation by N ticks or N in-game days and return updated park summary plus events. Automatically stops early if scenario is won or failed (unless stop_on_scenario_end=false). Requires time control permission.",
     {
-      ticks: z.number().int().min(1).max(100000).optional().describe("Number of game ticks to advance (40 ticks = 1 real-time second at speed 0)"),
+      ticks: z.number().int().min(1).max(100000).optional().describe("Number of game ticks to advance (40 ticks = 1 real-time second at speed 1)"),
       days: z.number().int().min(1).max(365).optional().describe("Number of in-game days to advance"),
-      speed: z.number().int().min(0).max(4).optional().describe("Optional temporary speed 0..4 during step"),
+      speed: z.number().int().min(1).max(8).optional().describe("Optional temporary speed 1..8 during step (1=1x, 2=2x, 3=4x, 4=8x)"),
       pause_after: z.boolean().optional().describe("Re-pause after step completes (default true)"),
+      stop_on_scenario_end: z.boolean().optional().describe("Stop immediately if scenario becomes completed or failed (default true)"),
     },
     async (args) => callBridge("step_simulation", args, 120_000)
   );

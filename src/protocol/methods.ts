@@ -42,6 +42,7 @@ export interface GameStatusResult {
   has_ui: boolean;
   date: GameDateInfo;
   scenario_status: string;
+  park_rating_warning_days?: number;
   bridge: BridgeConfigState;
 }
 
@@ -99,6 +100,7 @@ export interface ObjectiveProgressResult {
   urgency: "none" | "plenty" | "approaching" | "urgent" | "overdue" | "completed" | "failed";
   park_rating: number;
   park_rating_health?: "excellent" | "good" | "warning" | "critical";
+  park_rating_warning_days?: number;
   min_required_rating: number | null;
   rating_ok: boolean;
   suggested_guest_maximum?: number;
@@ -519,6 +521,8 @@ export interface StepSimulationResult {
   days_advanced: number;
   paused: boolean;
   game_speed: number;
+  scenario_status?: string;
+  stopped_by_scenario_end?: boolean;
   park_summary: ParkSummaryResult;
   events: GameEventRecord[];
 }
@@ -533,7 +537,13 @@ export interface BridgeMethodMap {
   };
   set_speed: { params: { speed: number }; result: ActionOutcome };
   step_simulation: {
-    params: { ticks?: number; days?: number; speed?: number; pause_after?: boolean };
+    params: {
+      ticks?: number;
+      days?: number;
+      speed?: number;
+      pause_after?: boolean;
+      stop_on_scenario_end?: boolean;
+    };
     result: StepSimulationResult;
   };
   save_game: { params: { filename: string }; result: { saved: true; filename: string } };

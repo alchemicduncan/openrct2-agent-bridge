@@ -283,6 +283,12 @@ export function buildObjectiveProgress(): ObjectiveProgressResult {
     );
   }
 
+  const warningDays = scenario.parkRatingWarningDays ?? 0;
+  if (warningDays > 0 && status === "inProgress") {
+    recommended.unshift(
+      `PARK CLOSURE COUNTDOWN ACTIVE (${warningDays}/29 warning days below 700 rating)! Raise Park Rating >= 700 IMMEDIATELY or the park will be forcibly closed!`
+    );
+  }
   if (status === "completed") {
     recommended.length = 0;
     recommended.push("Scenario objective COMPLETED! Keep Park Rating 850–999 while expanding themed areas and refining rides.");
@@ -303,6 +309,7 @@ export function buildObjectiveProgress(): ObjectiveProgressResult {
     urgency,
     park_rating: rating,
     park_rating_health: ratingHealth,
+    park_rating_warning_days: warningDays,
     min_required_rating: minRequiredRating,
     rating_ok: ratingOk,
     suggested_guest_maximum: softCapGap !== undefined ? park.suggestedGuestMaximum : undefined,
