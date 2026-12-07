@@ -379,31 +379,62 @@ export function createSceneryHandlers(state: BridgeState) {
         // ignore
       }
 
+      // Auto-detect local terrain biome from owned tiles in the target box so desert/snow parks get authentic flora & rocks!
+      let sandTiles = 0;
+      let snowTiles = 0;
+      let grassTiles = 0;
+      for (let x = minX; x <= maxX; x += 2) {
+        for (let y = minY; y <= maxY; y += 2) {
+          const surf = getSurfaceElement(x, y);
+          if (!surf || !surf.hasOwnership) continue;
+          try {
+            const sObj = objectManager.getObject("terrain_surface", surf.surfaceStyle);
+            const sLabel = `${sObj?.name ?? ""} ${sObj?.identifier ?? ""}`.toLowerCase();
+            if (sLabel.includes("sand")) sandTiles++;
+            else if (sLabel.includes("ice") || sLabel.includes("snow")) snowTiles++;
+            else grassTiles++;
+          } catch {
+            grassTiles++;
+          }
+        }
+      }
+      const detectedBiome: "desert" | "snow" | "temperate" =
+        sandTiles > grassTiles && sandTiles >= snowTiles
+          ? "desert"
+          : snowTiles > grassTiles && snowTiles > sandTiles
+            ? "snow"
+            : "temperate";
+
       const trees: number[] = [];
+      const desertTrees: number[] = [];
       const flowers: number[] = [];
       const shrubs: number[] = [];
+      const rocks: number[] = [];
       const focal: number[] = [];
       const themedProps: number[] = [];
 
       const wantDesert =
-        sceneryGroupFilter !== null &&
-        (sceneryGroupFilter.includes("desert") ||
-          sceneryGroupFilter.includes("west") ||
-          sceneryGroupFilter.includes("egypt") ||
-          sceneryGroupFilter.includes("mine") ||
-          sceneryGroupFilter.includes("cactus"));
+        detectedBiome === "desert" ||
+        (sceneryGroupFilter !== null &&
+          (sceneryGroupFilter.includes("desert") ||
+            sceneryGroupFilter.includes("west") ||
+            sceneryGroupFilter.includes("egypt") ||
+            sceneryGroupFilter.includes("mine") ||
+            sceneryGroupFilter.includes("cactus")));
       const wantSnow =
-        sceneryGroupFilter !== null &&
-        (sceneryGroupFilter.includes("snow") ||
-          sceneryGroupFilter.includes("ice") ||
-          sceneryGroupFilter.includes("winter") ||
-          sceneryGroupFilter.includes("arctic"));
+        detectedBiome === "snow" ||
+        (sceneryGroupFilter !== null &&
+          (sceneryGroupFilter.includes("snow") ||
+            sceneryGroupFilter.includes("ice") ||
+            sceneryGroupFilter.includes("winter") ||
+            sceneryGroupFilter.includes("arctic")));
       const wantTropical =
-        sceneryGroupFilter !== null &&
-        (sceneryGroupFilter.includes("jungle") ||
-          sceneryGroupFilter.includes("pirate") ||
-          sceneryGroupFilter.includes("tropic") ||
-          sceneryGroupFilter.includes("safari"));
+        detectedBiome === "desert" ||
+        (sceneryGroupFilter !== null &&
+          (sceneryGroupFilter.includes("jungle") ||
+            sceneryGroupFilter.includes("pirate") ||
+            sceneryGroupFilter.includes("tropic") ||
+            sceneryGroupFilter.includes("safari")));
       const wantSpooky =
         sceneryGroupFilter !== null &&
         (sceneryGroupFilter.includes("spooky") ||
@@ -418,20 +449,52 @@ export function createSceneryHandlers(state: BridgeState) {
           sceneryGroupFilter !== null && groups.some((g) => g.toLowerCase().includes(sceneryGroupFilter));
         const label = `${o.name} ${o.identifier}`.toLowerCase();
 
-        // Guard against biome clashes (e.g. desert cacti or snow/dead trees mixed into temperate forest/garden!)
-        const isDesertFlora = label.includes("cactus") || label.includes("agave") || label.includes("yucca") || label.includes("joshua");
+        // Guard against biome clashes (e.g. desert cacti or snow/dead trees mixed into temperate forest/garden,
+        // or snowy/northern pine trees planted in a hot sand desert!)
+        const isDesertFlora =
+          label.includes("cactus") ||
+          label.includes("agave") ||
+          label.includes("yucca") ||
+          label.includes("joshua") ||
+          label.includes("aloe");
         const isSnowFlora = label.includes("snow") || label.includes("frost") || label.includes("ice");
         const isTropicalFlora = label.includes("palm") || label.includes("banana") || label.includes("bamboo");
-        const isSpookyFlora = label.includes("dead") || label.includes("skeleton") || label.includes("skull") || label.includes("gravestone");
+        const isSpookyFlora =
+          label.includes("dead") ||
+          label.includes("skeleton") ||
+          label.includes("skull") ||
+          label.includes("gravestone");
+        const isRock =
+          label.includes("rock") ||
+          label.includes("boulder") ||
+          label.includes("canyon") ||
+          label.includes("crag") ||
+          label.includes("monolith");
+        const isDesertThemeProp =
+          label.includes("egypt") ||
+          label.includes("pyramid") ||
+          label.includes("sphinx") ||
+          label.includes("obelisk") ||
+          label.includes("pillar") ||
+          label.includes("wagon") ||
+          label.includes("barrel");
 
         if (matchesGroup && !(isDesertFlora && !wantDesert)) {
           themedProps.push(o.index);
+        } else if (detectedBiome === "desert" && isDesertThemeProp) {
+          themedProps.push(o.index);
+        }
+        if (isRock && !isSnowFlora) {
+          rocks.push(o.index);
         }
         if (cat === "tree") {
           if (isDesertFlora && !wantDesert) continue;
           if (isSnowFlora && !wantSnow) continue;
           if (isTropicalFlora && !wantTropical) continue;
           if (isSpookyFlora && !wantSpooky) continue;
+          if (isDesertFlora || isTropicalFlora) {
+            desertTrees.push(o.index);
+          }
           trees.push(o.index);
         } else if (cat === "flower") {
           flowers.push(o.index);
@@ -550,18 +613,24 @@ export function createSceneryHandlers(state: BridgeState) {
 
       const maxFg = density === "light" ? 6 : density === "lush" ? 18 : 12;
       const maxBg = density === "light" ? 8 : density === "lush" ? 22 : 14;
+      const biomeTrees =
+        detectedBiome === "desert" && desertTrees.length > 0 ? desertTrees : trees;
       const fgPool =
         style === "themed" && themedProps.length > 0
           ? [...flowers, ...shrubs, ...themedProps]
-          : style === "plaza"
-            ? [...flowers, ...focal, ...shrubs]
-            : [...flowers, ...shrubs];
+          : detectedBiome === "desert" && (desertTrees.length > 0 || rocks.length > 0 || themedProps.length > 0)
+            ? [...shrubs, ...rocks, ...themedProps, ...flowers]
+            : style === "plaza"
+              ? [...flowers, ...focal, ...shrubs]
+              : [...flowers, ...shrubs];
       const bgPool =
         style === "themed" && themedProps.length > 0
-          ? [...themedProps, ...trees]
-          : style === "forest"
-            ? trees
-            : [...trees, ...shrubs];
+          ? [...themedProps, ...biomeTrees, ...rocks]
+          : detectedBiome === "desert" && (desertTrees.length > 0 || rocks.length > 0)
+            ? [...desertTrees, ...rocks, ...themedProps, ...shrubs]
+            : style === "forest"
+              ? biomeTrees
+              : [...biomeTrees, ...shrubs, ...rocks];
 
       // 2. Focal accent (place 1 fountain/statue near entrance/path if available)
       let focalPlaced = 0;
@@ -657,6 +726,7 @@ export function createSceneryHandlers(state: BridgeState) {
       return {
         ok: totalPlaced > 0,
         style,
+        detected_biome: detectedBiome,
         scenery_group: sceneryGroupFilter,
         total_placed: totalPlaced,
         trees_placed: treesPlaced,
