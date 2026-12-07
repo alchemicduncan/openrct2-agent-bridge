@@ -35,6 +35,7 @@ import {
   getDefaultEntranceStyle,
   pickDefaultPaletteForRide,
 } from "../path-connect.js";
+import { checkRideReachability } from "../path-router.js";
 import {
   evaluateTrackPlacement,
   findTrackPlacementCandidates,
@@ -942,9 +943,16 @@ export function createCoasterHandlers(state: BridgeState) {
 
       const desiredStatus =
         params.status === "closed" || params.status === "testing" ? params.status : "open";
+      const reach = checkRideReachability(rideId);
+      let appliedStatus: "closed" | "testing" | "open" = desiredStatus;
+      let reachWarning: string | undefined;
+      if (desiredStatus === "open" && !reach.reachable && params.allow_unreachable !== true) {
+        appliedStatus = "testing";
+        reachWarning = `Left in 'testing' mode (not 'open') because ${reach.reason}. Connect both entrance and exit to the main park walkway via connect_footpath, then call set_ride_status(ride_id=${rideId}, status='open').`;
+      }
       await executeActionAsync("ridesetstatus", {
         ride: rideId,
-        status: RideStatusCode[desiredStatus],
+        status: RideStatusCode[appliedStatus],
       });
 
       const rideObj = map.getRide(rideId);
@@ -953,7 +961,7 @@ export function createCoasterHandlers(state: BridgeState) {
         tileX !== requestedTileX || tileY !== requestedTileY || direction !== requestedDirection;
       state.recordActivity({
         method: "build_coaster",
-        summary: `${rideObj?.name ?? `Coaster #${rideId}`} [${presetUsed}] (${steps.length} pcs, ${actualTrains} trains, cost=${totalCost}${relocated ? ", auto-relocated" : ""})`,
+        summary: `${rideObj?.name ?? `Coaster #${rideId}`} [${presetUsed}] (${steps.length} pcs, ${actualTrains} trains, cost=${totalCost}${relocated ? ", auto-relocated" : ""}${reachWarning ? ", testing: unreachable" : ""})`,
         ok: true,
         tile_x: tileX,
         tile_y: tileY,
@@ -963,6 +971,9 @@ export function createCoasterHandlers(state: BridgeState) {
       return {
         ok: true,
         ride_id: rideId,
+        status: appliedStatus,
+        reachable_from_park_entrance: reach.reachable,
+        warning: reachWarning,
         cost: totalCost,
         tile_x: tileX,
         tile_y: tileY,
@@ -1633,16 +1644,23 @@ export function createCoasterHandlers(state: BridgeState) {
 
       const desiredStatus =
         params.status === "closed" || params.status === "testing" ? params.status : "open";
+      const reach = checkRideReachability(rideId);
+      let appliedStatus: "closed" | "testing" | "open" = desiredStatus;
+      let reachWarning: string | undefined;
+      if (desiredStatus === "open" && !reach.reachable && params.allow_unreachable !== true) {
+        appliedStatus = "testing";
+        reachWarning = `Left in 'testing' mode (not 'open') because ${reach.reason}. Connect both entrance and exit to the main park walkway via connect_footpath, then call set_ride_status(ride_id=${rideId}, status='open').`;
+      }
       await executeActionAsync("ridesetstatus", {
         ride: rideId,
-        status: RideStatusCode[desiredStatus],
+        status: RideStatusCode[appliedStatus],
       });
 
       const rideObj = map.getRide(rideId);
       const actualTrains = rideObj ? rideObj.vehicles.length : 1;
       state.recordActivity({
         method: "place_prebuilt_track",
-        summary: `${rideObj?.name ?? `Ride #${rideId}`} (${pieces.length} pcs, ${actualTrains} trains, cost=${totalCost})`,
+        summary: `${rideObj?.name ?? `Ride #${rideId}`} (${pieces.length} pcs, ${actualTrains} trains, cost=${totalCost}${reachWarning ? ", testing: unreachable" : ""})`,
         ok: true,
         tile_x: chosenSpot.tile_x,
         tile_y: chosenSpot.tile_y,
@@ -1653,6 +1671,9 @@ export function createCoasterHandlers(state: BridgeState) {
         ok: true,
         ride_id: rideId,
         name: rideObj?.name ?? params.name ?? `Ride #${rideId}`,
+        status: appliedStatus,
+        reachable_from_park_entrance: reach.reachable,
+        warning: reachWarning,
         cost: totalCost,
         tile_x: chosenSpot.tile_x,
         tile_y: chosenSpot.tile_y,

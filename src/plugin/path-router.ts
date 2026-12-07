@@ -671,11 +671,21 @@ function tileHasAdjStallOrBooth(tx: number, ty: number, z: number): boolean {
   return false;
 }
 
-/**
- * Audit the park for stranded footpaths, orphan queues, unused dead-end stubs,
- * disconnected rides, and forgotten closed rides.
- */
-export function auditParkHygiene(): HygieneAuditResult {
+export interface RideReachabilityCheck {
+  park_entrance_count: number;
+  has_entrance: boolean;
+  has_exit: boolean;
+  entrance_reachable: boolean;
+  exit_reachable: boolean;
+  reachable: boolean;
+  reason?: string;
+}
+
+function collectParkEntranceReachablePaths(): {
+  entrances: Array<{ tx: number; ty: number; z: number; dir: number }>;
+  allPaths: Array<{ tx: number; ty: number; z: number; el: FootpathElement; owned: boolean }>;
+  reachable: Set<string>;
+} {
   const entrances: Array<{ tx: number; ty: number; z: number; dir: number }> = [];
   const allPaths: Array<{ tx: number; ty: number; z: number; el: FootpathElement; owned: boolean }> = [];
 
@@ -688,7 +698,6 @@ export function auditParkHygiene(): HygieneAuditResult {
         if (el.type === "surface") owned = el.hasOwnership;
         if (el.isGhost) continue;
         if (el.type === "entrance" && el.object === 2) {
-          // Park entrance middle/side tile
           entrances.push({ tx: x, ty: y, z: el.baseZ, dir: el.direction });
         } else if (el.type === "footpath") {
           allPaths.push({ tx: x, ty: y, z: el.baseZ, el, owned });
@@ -697,10 +706,8 @@ export function auditParkHygiene(): HygieneAuditResult {
     }
   }
 
-  // BFS from all park entrance adjacent footpath tiles across connected footpath graph
   const reachable = new Set<string>();
   const bfsQueue: Array<{ tx: number; ty: number; el: FootpathElement }> = [];
-
   const enqueue = (tx: number, ty: number, el: FootpathElement) => {
     const key = `${tx},${ty},${el.baseZ}`;
     if (reachable.has(key)) return;
@@ -709,7 +716,6 @@ export function auditParkHygiene(): HygieneAuditResult {
   };
 
   for (const ent of entrances) {
-    // Check entrance tile and all 4 adjacent tiles for starting footpaths
     for (const [dx, dy] of [[0, 0], [-1, 0], [1, 0], [0, -1], [0, 1]]) {
       const nx = ent.tx + dx;
       const ny = ent.ty + dy;
@@ -739,6 +745,88 @@ export function auditParkHygiene(): HygieneAuditResult {
       }
     }
   }
+
+  return { entrances, allPaths, reachable };
+}
+
+/**
+ * Verify whether a ride's entrance and exit booths are both reachable on foot from the park entrance.
+ * Prevents opening stranded/isolated rides that cause mass lost-guest cascades and Park Rating crashes.
+ */
+export function checkRideReachability(rideId: number): RideReachabilityCheck {
+  const ride = map.getRide(rideId);
+  const { entrances, reachable } = collectParkEntranceReachablePaths();
+  if (!ride) {
+    return {
+      park_entrance_count: entrances.length,
+      has_entrance: false,
+      has_exit: false,
+      entrance_reachable: false,
+      exit_reachable: false,
+      reachable: false,
+      reason: `Ride #${rideId} not found`,
+    };
+  }
+  if (ride.classification === "stall" || ride.classification === "facility" || entrances.length === 0) {
+    return {
+      park_entrance_count: entrances.length,
+      has_entrance: true,
+      has_exit: true,
+      entrance_reachable: true,
+      exit_reachable: true,
+      reachable: true,
+    };
+  }
+  const st = ride.stations[0];
+  const hasEntrance = Boolean(st?.entrance);
+  const hasExit = Boolean(st?.exit);
+  if (!st || !st.entrance || !st.exit) {
+    return {
+      park_entrance_count: entrances.length,
+      has_entrance: hasEntrance,
+      has_exit: hasExit,
+      entrance_reachable: false,
+      exit_reachable: false,
+      reachable: false,
+      reason: !hasEntrance ? "missing entrance booth" : "missing exit booth",
+    };
+  }
+  const isBoothReachable = (booth: CoordsXYZD): boolean => {
+    const bt = { x: Math.floor(booth.x / 32), y: Math.floor(booth.y / 32) };
+    const outDir = (booth.direction + 2) & 3;
+    const doorX = bt.x + DirectionDelta[outDir].dx;
+    const doorY = bt.y + DirectionDelta[outDir].dy;
+    for (const fp of getAllFootpathsOnTile(doorX, doorY)) {
+      if (Math.abs(fp.baseZ - booth.z) <= 16 && reachable.has(`${doorX},${doorY},${fp.baseZ}`)) {
+        return true;
+      }
+    }
+    return false;
+  };
+  const entOk = isBoothReachable(st.entrance);
+  const exOk = isBoothReachable(st.exit);
+  let reason: string | undefined;
+  if (!entOk && !exOk) reason = "neither entrance nor exit path reaches the park entrance";
+  else if (!entOk) reason = "entrance queue does not connect to the park entrance network";
+  else if (!exOk) reason = "exit path does not connect to the park entrance network";
+
+  return {
+    park_entrance_count: entrances.length,
+    has_entrance: true,
+    has_exit: true,
+    entrance_reachable: entOk,
+    exit_reachable: exOk,
+    reachable: entOk && exOk,
+    reason,
+  };
+}
+
+/**
+ * Audit the park for stranded footpaths, orphan queues, unused dead-end stubs,
+ * disconnected rides, and forgotten closed rides.
+ */
+export function auditParkHygiene(): HygieneAuditResult {
+  const { entrances, allPaths, reachable } = collectParkEntranceReachablePaths();
 
   const strandedPaths: Array<{ tile_x: number; tile_y: number; z: number }> = [];
   const orphanQueues: Array<{ tile_x: number; tile_y: number; z: number }> = [];

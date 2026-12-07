@@ -38,6 +38,7 @@ import {
   pickDefaultPaletteForRide,
   tileHasFootpath,
 } from "../path-connect.js";
+import { checkRideReachability } from "../path-router.js";
 
 function mapStation(st: RideStation, idx: number): RideStationInfo {
   const start = st.start
@@ -814,15 +815,23 @@ export function createRideHandlers(state: BridgeState) {
         });
       }
 
+      const reach = checkRideReachability(rideId);
+      let opened = false;
+      let reachWarning: string | undefined;
       if (params.open !== false) {
-        await executeActionAsync("ridesetstatus", { ride: rideId, status: RideStatusCode.open });
+        if (reach.reachable || params.allow_unreachable === true) {
+          await executeActionAsync("ridesetstatus", { ride: rideId, status: RideStatusCode.open });
+          opened = true;
+        } else {
+          reachWarning = `Left closed because ${reach.reason}. Connect both entrance and exit to the main park walkway via connect_footpath, then call set_ride_status(ride_id=${rideId}, status='open').`;
+        }
       }
 
       const totalCost = (placeRes.cost ?? 0) + (entRes.cost ?? 0) + (exitRes.cost ?? 0) + pathCost;
       const rideObj = map.getRide(rideId);
       state.recordActivity({
         method: "build_flat_ride",
-        summary: `${rideObj?.name ?? `Ride #${rideId}`} cost=${totalCost}`,
+        summary: `${rideObj?.name ?? `Ride #${rideId}`} cost=${totalCost}${reachWarning ? " (closed: unreachable)" : ""}`,
         ok: true,
         tile_x: tileX,
         tile_y: tileY,
@@ -833,6 +842,9 @@ export function createRideHandlers(state: BridgeState) {
         ...placeRes,
         cost: totalCost,
         ride_id: rideId,
+        opened,
+        reachable_from_park_entrance: reach.reachable,
+        warning: reachWarning,
         entrance: formatBoothSlot(entranceSlot),
         exit: formatBoothSlot(exitSlot),
         auto_connected_entrance: autoConnectedEntrance,
@@ -1032,6 +1044,17 @@ export function createRideHandlers(state: BridgeState) {
       const statusCode = RideStatusCode[statusName];
       if (statusCode === undefined) {
         throw new BridgeRpcError(JsonRpcErrorCode.InvalidParams, `Invalid ride status: '${statusName}'`);
+      }
+      if (statusName === "open" && params.allow_unreachable !== true) {
+        const reach = checkRideReachability(rideId);
+        if (!reach.reachable) {
+          const ride = map.getRide(rideId);
+          return {
+            ok: false,
+            error_title: "Ride Not Reachable From Park Entrance",
+            error_message: `Refused to open '${ride?.name ?? `Ride #${rideId}`}' (ride_id=${rideId}): ${reach.reason}. Opening an unreachable ride causes guests to get lost and crashes Park Rating! Connect both entrance and exit to the main park walkway via connect_footpath first (you can set status='testing' while connecting).`,
+          };
+        }
       }
       const res = await executeActionAsync("ridesetstatus", { ride: rideId, status: statusCode });
       state.recordActivity({
