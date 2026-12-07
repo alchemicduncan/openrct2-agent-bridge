@@ -494,6 +494,15 @@ export async function executeHeightAwareFootpath(opts: RouteFootpathOptions): Pr
   };
 }
 
+export interface TrappingBannerInfo {
+  tile_x: number;
+  tile_y: number;
+  z: number;
+  direction: number;
+  ride_id: number;
+  ride_name: string;
+}
+
 export interface HygieneAuditResult {
   park_entrance_count: number;
   reachable_path_count: number;
@@ -501,8 +510,121 @@ export interface HygieneAuditResult {
   orphan_queue_tiles: Array<{ tile_x: number; tile_y: number; z: number }>;
   dead_end_stubs: Array<{ tile_x: number; tile_y: number; z: number }>;
   double_wide_path_tiles: Array<{ tile_x: number; tile_y: number; z: number }>;
+  trapping_banners: TrappingBannerInfo[];
   unconnected_rides: Array<{ ride_id: number; name: string; status: string; issue: string }>;
   closed_empty_rides: Array<{ ride_id: number; name: string; age: number }>;
+}
+
+function getNoEntryBlockedMask(tx: number, ty: number, z: number): number {
+  let mask = 0;
+  if (tx < 0 || ty < 0 || tx >= map.size.x || ty >= map.size.y) return 0;
+  const tile = map.getTile(tx, ty);
+  for (let i = 0; i < tile.numElements; i++) {
+    const el = tile.getElement(i);
+    if (el.type === "banner" && !el.isGhost && el.isNoEntry && Math.abs(el.baseZ - z) <= 16) {
+      mask |= 1 << (el.direction & 3);
+    }
+  }
+  return mask;
+}
+
+/**
+ * Detect any `Do Not Enter` banner that prevents riders leaving a ride's exit booth
+ * from escaping back to the park entrance! (Matches OpenRCT2 BannerSetStyleAction.cpp:
+ * a no-entry banner at `direction` clears outgoing edge `1 << direction` on its tile.)
+ */
+export function findTrappingNoEntryBanners(): TrappingBannerInfo[] {
+  const entranceKeys = new Set<string>();
+  for (let y = 1; y < map.size.y - 1; y++) {
+    for (let x = 1; x < map.size.x - 1; x++) {
+      const tile = map.getTile(x, y);
+      for (let i = 0; i < tile.numElements; i++) {
+        const el = tile.getElement(i);
+        if (!el.isGhost && el.type === "entrance" && el.object === 2) {
+          for (const [dx, dy] of [[0, 0], [-1, 0], [1, 0], [0, -1], [0, 1]]) {
+            for (const fp of getAllFootpathsOnTile(x + dx, y + dy)) {
+              if (Math.abs(fp.baseZ - el.baseZ) <= 16) {
+                entranceKeys.add(`${x + dx},${y + dy},${fp.baseZ}`);
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+  if (entranceKeys.size === 0) return [];
+
+  const found: TrappingBannerInfo[] = [];
+  const seenKey = new Set<string>();
+
+  for (const ride of map.rides) {
+    if (ride.classification === "stall" || ride.classification === "facility") continue;
+    for (const st of ride.stations) {
+      if (!st?.exit) continue;
+      const bt = { x: Math.floor(st.exit.x / 32), y: Math.floor(st.exit.y / 32) };
+      const outDir = (st.exit.direction + 2) & 3;
+      const doorX = bt.x + DirectionDelta[outDir].dx;
+      const doorY = bt.y + DirectionDelta[outDir].dy;
+
+      // Directed BFS from exit doorway respecting Do Not Enter banners
+      const visited = new Set<string>();
+      const queue: Array<{ tx: number; ty: number; el: FootpathElement }> = [];
+      for (const fp of getAllFootpathsOnTile(doorX, doorY)) {
+        if (!fp.isQueue && Math.abs(fp.baseZ - st.exit.z) <= 16) {
+          const k = `${doorX},${doorY},${fp.baseZ}`;
+          visited.add(k);
+          queue.push({ tx: doorX, ty: doorY, el: fp });
+        }
+      }
+      if (queue.length === 0) continue;
+
+      let escaped = false;
+      const hitBanners: Array<{ tile_x: number; tile_y: number; z: number; direction: number }> = [];
+      let head = 0;
+      while (head < queue.length) {
+        const cur = queue[head++];
+        const curKey = `${cur.tx},${cur.ty},${cur.el.baseZ}`;
+        if (entranceKeys.has(curKey)) {
+          escaped = true;
+          break;
+        }
+        const blockedMask = getNoEntryBlockedMask(cur.tx, cur.ty, cur.el.baseZ);
+        for (let d = 0; d < 4; d++) {
+          if (!footpathConnectsInDir(cur.el, d)) continue;
+          if ((blockedMask & (1 << d)) !== 0) {
+            hitBanners.push({ tile_x: cur.tx, tile_y: cur.ty, z: cur.el.baseZ, direction: d });
+            continue;
+          }
+          const nx = cur.tx + DirectionDelta[d].dx;
+          const ny = cur.ty + DirectionDelta[d].dy;
+          const exitZ = footpathExitZ(cur.el, d);
+          const opp = (d + 2) & 3;
+          for (const nfp of getAllFootpathsOnTile(nx, ny)) {
+            if (nfp.isQueue || !footpathConnectsInDir(nfp, opp)) continue;
+            if (Math.abs(exitZ - footpathExitZ(nfp, opp)) <= 16) {
+              const nk = `${nx},${ny},${nfp.baseZ}`;
+              if (!visited.has(nk)) {
+                visited.add(nk);
+                queue.push({ tx: nx, ty: ny, el: nfp });
+              }
+            }
+          }
+        }
+      }
+
+      if (!escaped && hitBanners.length > 0) {
+        for (const b of hitBanners) {
+          const bk = `${b.tile_x},${b.tile_y},${b.z},${b.direction}`;
+          if (!seenKey.has(bk)) {
+            seenKey.add(bk);
+            found.push({ ...b, ride_id: ride.id, ride_name: ride.name });
+          }
+        }
+      }
+    }
+  }
+
+  return found;
 }
 
 function getAllFootpathsOnTile(tx: number, ty: number): FootpathElement[] {
@@ -718,6 +840,16 @@ export function auditParkHygiene(): HygieneAuditResult {
     }
   }
 
+  const trappingBanners = findTrappingNoEntryBanners();
+  for (const tb of trappingBanners) {
+    unconnectedRides.push({
+      ride_id: tb.ride_id,
+      name: tb.ride_name,
+      status: map.getRide(tb.ride_id)?.status ?? "open",
+      issue: `exit riders TRAPPED by Do Not Enter banner at (${tb.tile_x},${tb.tile_y},dir=${tb.direction})`,
+    });
+  }
+
   return {
     park_entrance_count: entrances.length,
     reachable_path_count: reachable.size,
@@ -725,6 +857,7 @@ export function auditParkHygiene(): HygieneAuditResult {
     orphan_queue_tiles: orphanQueues.slice(0, 100),
     dead_end_stubs: deadEndStubs.slice(0, 100),
     double_wide_path_tiles: doubleWidePaths.slice(0, 100),
+    trapping_banners: trappingBanners,
     unconnected_rides: unconnectedRides,
     closed_empty_rides: closedEmptyRides,
   };

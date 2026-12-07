@@ -51,11 +51,11 @@ export function computeRecommendedQueueLength(
     }
   }
 
-  // Flat rides: size strictly by single-cycle seat capacity (2..4 tiles)
+  // Flat rides: size by single-cycle seat capacity (minimum 3..5 tiles for healthy boarding!)
   if (FLAT_RIDE_SPECS[rideType] && !FLAT_RIDE_SPECS[rideType].is_stall) {
-    if (seatsPerCar >= 24) return 4;
-    if (seatsPerCar >= 12) return 3;
-    return 2;
+    if (seatsPerCar >= 24) return 5;
+    if (seatsPerCar >= 12) return 4;
+    return 3;
   }
 
   // Tracked rides & coasters: factor in train count, cars per train, seats per car, and ride time!
@@ -73,9 +73,9 @@ export function computeRecommendedQueueLength(
   const throughputFactor = rideTimeSec > 75 ? Math.max(0.55, 75 / rideTimeSec) : 1.0;
   const idealTiles = Math.round(((totalSeats * 1.3) / 4) * throughputFactor);
 
-  // Coasters with 1 train cap around 3..5 tiles; multi-train coasters scale up to 6..10 tiles
+  // Every ride gets at least 3 tiles (2 for ultra-low-throughput); multi-train coasters scale to 5..10 tiles
   const maxForTrains = numTrains >= 3 ? 10 : numTrains >= 2 ? 8 : 5;
-  return Math.max(2, Math.min(maxForTrains, idealTiles));
+  return Math.max(3, Math.min(maxForTrains, idealTiles));
 }
 
 export function isQueueSurfaceObject(s: { flags: number; identifier?: string }): boolean {
@@ -394,7 +394,7 @@ function findSizedQueuePath(
 ): Array<{ x: number; y: number }> | null {
   const maxLen = Math.max(targetLen + 3, maxDist);
 
-  // If the doorway tile already touches a regular footpath, 1 tile is the cleanest non-branching queue
+  // If the doorway tile already touches a regular footpath, OpenRCT2 auto-connects it directly
   if (touchesNormalPath(startX, startY, rideZ)) {
     return [{ x: startX, y: startY }];
   }
@@ -441,7 +441,7 @@ function findSizedQueuePath(
 
     if (touchesNormalPath(tip.x, tip.y, rideZ)) {
       const diff = Math.abs(len - targetLen);
-      // Slightly prefer being at or above targetLen rather than too short
+      // Prefer hitting targetLen (at least 2..5 tiles!) rather than stopping too short
       const sc = diff * 10 + (len < targetLen ? 4 : 0);
       if (sc < bestScore) {
         bestScore = sc;

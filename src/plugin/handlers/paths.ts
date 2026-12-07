@@ -8,7 +8,7 @@ import {
   resolveSurfaceZ,
 } from "../helpers.js";
 import { resolvePathStyleAt } from "../path-connect.js";
-import { auditParkHygiene, executeHeightAwareFootpath } from "../path-router.js";
+import { auditParkHygiene, executeHeightAwareFootpath, findTrappingNoEntryBanners } from "../path-router.js";
 
 export function createPathHandlers(state: BridgeState) {
   return {
@@ -245,16 +245,18 @@ export function createPathHandlers(state: BridgeState) {
       const primaryColour = typeof params.primary_colour === "number" ? Math.trunc(params.primary_colour) : 0;
       const world = tileToWorld(tileX, tileY);
 
-      const res = await executeActionAsync("bannerplace", {
+      let finalDir = direction;
+      let autoFlipped = false;
+      let res = await executeActionAsync("bannerplace", {
         x: world.x,
         y: world.y,
         z,
-        direction,
+        direction: finalDir,
         object: objectIndex,
         primaryColour,
       });
 
-      const bannerId =
+      let bannerId =
         typeof res.result?.bannerIndex === "number" ? (res.result.bannerIndex as number) : undefined;
       if (res.ok && bannerId !== undefined) {
         if (typeof params.text === "string" && params.text.trim().length > 0) {
@@ -262,18 +264,61 @@ export function createPathHandlers(state: BridgeState) {
         }
         if (params.no_entry === true) {
           await executeActionAsync("bannersetstyle", { id: bannerId, type: 2, parameter: 1 });
+          // Safety check: NEVER allow a Do Not Enter banner to trap exiting riders at a ride exit!
+          const traps = findTrappingNoEntryBanners().filter(
+            (tb) => tb.tile_x === tileX && tb.tile_y === tileY && Math.abs(tb.z - z) <= 16
+          );
+          if (traps.length > 0) {
+            await executeActionAsync("bannerremove", { x: world.x, y: world.y, z, direction: finalDir });
+            const flippedDir = (finalDir + 2) & 3;
+            const retryRes = await executeActionAsync("bannerplace", {
+              x: world.x,
+              y: world.y,
+              z,
+              direction: flippedDir,
+              object: objectIndex,
+              primaryColour,
+            });
+            const retryId =
+              typeof retryRes.result?.bannerIndex === "number" ? (retryRes.result.bannerIndex as number) : undefined;
+            if (retryRes.ok && retryId !== undefined) {
+              if (typeof params.text === "string" && params.text.trim().length > 0) {
+                await executeActionAsync("bannersetname", { id: retryId, name: params.text.trim() });
+              }
+              await executeActionAsync("bannersetstyle", { id: retryId, type: 2, parameter: 1 });
+              const stillTraps = findTrappingNoEntryBanners().filter(
+                (tb) => tb.tile_x === tileX && tb.tile_y === tileY && Math.abs(tb.z - z) <= 16
+              );
+              if (stillTraps.length > 0) {
+                await executeActionAsync("bannerremove", { x: world.x, y: world.y, z, direction: flippedDir });
+                return {
+                  ok: false,
+                  error_message: `Refused Do Not Enter banner at (${tileX},${tileY}): both directions would strand exiting riders from ${traps.map((t) => t.ride_name).join(", ")}.`,
+                };
+              }
+              res = retryRes;
+              bannerId = retryId;
+              finalDir = flippedDir;
+              autoFlipped = true;
+            } else {
+              return {
+                ok: false,
+                error_message: `Refused Do Not Enter banner at (${tileX},${tileY},dir=${direction}): it would strand exiting riders from ${traps.map((t) => t.ride_name).join(", ")}.`,
+              };
+            }
+          }
         }
       }
 
       state.recordActivity({
         method: "place_banner",
-        summary: `${params.no_entry === true ? "No-Entry " : ""}Banner at (${tileX},${tileY})`,
+        summary: `${params.no_entry === true ? "No-Entry " : ""}Banner at (${tileX},${tileY},dir=${finalDir}${autoFlipped ? ",auto-flipped" : ""})`,
         ok: res.ok,
         tile_x: tileX,
         tile_y: tileY,
         z,
       });
-      return { ...res, banner_id: bannerId };
+      return { ...res, banner_id: bannerId, direction: finalDir, auto_flipped: autoFlipped };
     },
 
     async remove_footpath_addition(params: Record<string, unknown>) {
@@ -403,14 +448,28 @@ export function createPathHandlers(state: BridgeState) {
         if (res.ok) removedCount++;
       }
 
+      // Also automatically free any guests trapped at ride exits by reversed Do Not Enter banners!
+      let removedBanners = 0;
+      for (const tb of audit.trapping_banners) {
+        const w = tileToWorld(tb.tile_x, tb.tile_y);
+        const bRes = await executeActionAsync("bannerremove", {
+          x: w.x,
+          y: w.y,
+          z: tb.z,
+          direction: tb.direction,
+        });
+        if (bRes.ok) removedBanners++;
+      }
+
       state.recordActivity({
         method: "cleanup_stranded_paths",
-        summary: `Removed ${removedCount}/${targets.length} stranded/orphan path tiles`,
+        summary: `Removed ${removedCount}/${targets.length} stranded/orphan paths and ${removedBanners} trapping banners`,
         ok: true,
       });
       return {
         ok: true,
         removed_count: removedCount,
+        removed_trapping_banners: removedBanners,
         attempted_count: targets.length,
         unconnected_rides: audit.unconnected_rides,
         closed_empty_rides: audit.closed_empty_rides,

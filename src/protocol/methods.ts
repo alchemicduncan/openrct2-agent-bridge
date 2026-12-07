@@ -1290,6 +1290,14 @@ export interface BridgeMethodMap {
       orphan_queue_tiles: Array<{ tile_x: number; tile_y: number; z: number }>;
       dead_end_stubs: Array<{ tile_x: number; tile_y: number; z: number }>;
       double_wide_path_tiles: Array<{ tile_x: number; tile_y: number; z: number }>;
+      trapping_banners: Array<{
+        tile_x: number;
+        tile_y: number;
+        z: number;
+        direction: number;
+        ride_id: number;
+        ride_name: string;
+      }>;
       unconnected_rides: Array<{ ride_id: number; name: string; status: string; issue: string }>;
       closed_empty_rides: Array<{ ride_id: number; name: string; age: number }>;
     };
