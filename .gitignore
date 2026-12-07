@@ -1,0 +1,10 @@
+node_modules/
+dist/
+.openrct2-user-data/
+.env
+.env.*
+.DS_Store
+*.log
+*.png
+*.park
+*.sv6

@@ -1,0 +1,31 @@
+{
+  "name": "rct-agent-bridge",
+  "version": "0.1.0",
+  "description": "OpenRCT2 Plugin API bridge (TCP NDJSON JSON-RPC 2.0), TypeScript client, MCP server, and CLI for AI agents",
+  "type": "module",
+  "bin": {
+    "rct-mcp": "./dist/mcp/index.js",
+    "rct": "./dist/cli/index.js"
+  },
+  "scripts": {
+    "build:plugin": "node scripts/build-plugin.mjs",
+    "build:host": "tsc -p tsconfig.json",
+    "typecheck:plugin": "tsc -p tsconfig.plugin.json --noEmit",
+    "build": "npm run typecheck:plugin && npm run build:plugin && npm run build:host",
+    "test": "vitest run --exclude tests/e2e-openrct2.test.ts",
+    "test:e2e": "vitest run tests/e2e-openrct2.test.ts",
+    "cli": "tsx src/cli/index.ts",
+    "mcp": "node dist/mcp/index.js"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.12.1",
+    "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "esbuild": "^0.25.4",
+    "tsx": "^4.19.4",
+    "typescript": "^5.8.3",
+    "vitest": "^3.1.3"
+  }
+}
