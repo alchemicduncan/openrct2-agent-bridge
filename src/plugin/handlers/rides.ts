@@ -73,6 +73,7 @@ function summarizeRide(r: Ride): RideSummary {
     id: r.id,
     name: r.name,
     type: r.type,
+    category: RIDE_TYPE_CATALOG[r.type]?.category ?? r.classification,
     object_identifier: r.object?.identifier ?? "",
     object_name: r.object?.name ?? "",
     classification: r.classification,

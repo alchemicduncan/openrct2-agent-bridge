@@ -508,7 +508,7 @@ export async function autoConnectBoothPath(
     rideId?: number;
   }
 ): Promise<{ connected: boolean; cost: number; tiles_placed: number; surface_object?: number; railings_object?: number }> {
-  const maxDist = options?.maxDist ?? 8;
+  const maxDist = options?.maxDist ?? 12;
   const targetQueueLength = options?.targetQueueLength ?? (isQueue ? 3 : 1);
   const startX = slot.path_tile_x;
   const startY = slot.path_tile_y;
@@ -518,15 +518,13 @@ export async function autoConnectBoothPath(
     return { connected: true, cost: 0, tiles_placed: 0 };
   }
 
-  if (!isFlatOwnedClearForPath(startX, startY, rideZ)) {
-    return { connected: false, cost: 0, tiles_placed: 0 };
-  }
-
   let tilesToPlace: Array<{ x: number; y: number }> | null = null;
   let reachedNetwork = false;
 
-  // For queues with desired length > 1, try clean sized-queue search first
-  if (isQueue && targetQueueLength > 1) {
+  const startIsFlatClear = isFlatOwnedClearForPath(startX, startY, rideZ);
+
+  // For queues with desired length > 1 on flat ground, try clean sized-queue search first
+  if (startIsFlatClear && isQueue && targetQueueLength > 1) {
     const sized = findSizedQueuePath(startX, startY, rideZ, targetQueueLength, maxDist);
     if (sized && sized.length > 0) {
       tilesToPlace = sized;
@@ -534,8 +532,8 @@ export async function autoConnectBoothPath(
     }
   }
 
-  // Fallback (and primary path for exits): shortest bounded BFS to nearest non-queue footpath
-  if (!tilesToPlace) {
+  // Fallback (and primary path for exits): shortest bounded flat BFS to nearest non-queue footpath
+  if (!tilesToPlace && startIsFlatClear) {
     const startKey = `${startX},${startY}`;
     const parent = new Map<string, string | null>();
     const queue: Array<{ x: number; y: number; dist: number }> = [{ x: startX, y: startY, dist: 0 }];
@@ -578,33 +576,38 @@ export async function autoConnectBoothPath(
       pts.reverse();
       tilesToPlace = pts;
       reachedNetwork = true;
-    } else {
-      // Flat BFS couldn't reach a nearby walkway (e.g. elevated station or sloped terrain):
-      // Try 3D height-aware A* ramp/bridge routing before falling back to a starter stub!
-      const routed = await executeHeightAwareFootpath({
-        start_x: startX,
-        start_y: startY,
-        start_z: rideZ,
-        connect_to_nearest_path: true,
-        is_queue: isQueue,
-        surface_object: options?.surfaceObject,
-        railings_object: options?.railingsObject,
-        max_tiles: Math.max(maxDist + 6, 18),
-        allow_bridges: true,
-      });
-      if (routed.ok && routed.placed_count > 0) {
-        return {
-          connected: true,
-          cost: routed.cost,
-          tiles_placed: routed.placed_count,
-          surface_object: routed.surface_object,
-          railings_object: routed.railings_object,
-        };
-      }
-      // No existing footpath within range: lay starter stub of 1 tile
-      tilesToPlace = [{ x: startX, y: startY }];
-      reachedNetwork = false;
     }
+  }
+
+  // If flat BFS couldn't reach a walkway (e.g. elevated coaster station, sloped terrain, or bridge needed),
+  // ALWAYS invoke our 3D height-aware A* ramp/bridge router!
+  if (!tilesToPlace) {
+    const routed = await executeHeightAwareFootpath({
+      start_x: startX,
+      start_y: startY,
+      start_z: rideZ,
+      connect_to_nearest_path: true,
+      is_queue: isQueue,
+      surface_object: options?.surfaceObject,
+      railings_object: options?.railingsObject,
+      max_tiles: Math.max(maxDist + 12, 24),
+      allow_bridges: true,
+    });
+    if (routed.ok && routed.placed_count > 0) {
+      return {
+        connected: true,
+        cost: routed.cost,
+        tiles_placed: routed.placed_count,
+        surface_object: routed.surface_object,
+        railings_object: routed.railings_object,
+      };
+    }
+    if (!startIsFlatClear) {
+      return { connected: false, cost: 0, tiles_placed: 0 };
+    }
+    // No existing footpath within range: lay starter stub of 1 tile on flat clear tile
+    tilesToPlace = [{ x: startX, y: startY }];
+    reachedNetwork = false;
   }
 
   const endPt = tilesToPlace[tilesToPlace.length - 1] ?? { x: startX, y: startY };

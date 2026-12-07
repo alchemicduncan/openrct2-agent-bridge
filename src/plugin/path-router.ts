@@ -513,7 +513,7 @@ export interface HygieneAuditResult {
   double_wide_path_tiles: Array<{ tile_x: number; tile_y: number; z: number }>;
   trapping_banners: TrappingBannerInfo[];
   unconnected_rides: Array<{ ride_id: number; name: string; status: string; issue: string }>;
-  closed_empty_rides: Array<{ ride_id: number; name: string; age: number }>;
+  closed_empty_rides: Array<{ ride_id: number; name: string; status: string; age: number }>;
   undecorated_rides: Array<{ ride_id: number; name: string; nearby_scenery: number }>;
 }
 
@@ -887,13 +887,13 @@ export function auditParkHygiene(): HygieneAuditResult {
     }
   }
 
-  // Check rides for disconnected entrance/exit or forgotten closed rides
+  // Check rides for disconnected entrance/exit or forgotten closed/testing rides
   const unconnectedRides: Array<{ ride_id: number; name: string; status: string; issue: string }> = [];
-  const closedEmptyRides: Array<{ ride_id: number; name: string; age: number }> = [];
+  const closedEmptyRides: Array<{ ride_id: number; name: string; status: string; age: number }> = [];
 
   for (const ride of map.rides) {
-    if (ride.status === "closed" && ride.totalCustomers === 0) {
-      closedEmptyRides.push({ ride_id: ride.id, name: ride.name, age: ride.age });
+    if ((ride.status === "closed" || ride.status === "testing") && ride.totalCustomers === 0) {
+      closedEmptyRides.push({ ride_id: ride.id, name: ride.name, status: ride.status, age: ride.age });
     }
     if (ride.classification === "stall" || ride.classification === "facility") continue;
 

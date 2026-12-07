@@ -398,6 +398,7 @@ export interface RideSummary {
   id: number;
   name: string;
   type: number;
+  category?: string;
   object_identifier: string;
   object_name: string;
   classification: string;
