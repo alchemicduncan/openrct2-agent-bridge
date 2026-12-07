@@ -1,6 +1,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { OpenRCT2Client, type OpenRCT2ClientOptions } from "../client/index.js";
+import { TRACK_ELEM_TOKEN_BY_ID } from "../protocol/constants.js";
 import type { BridgeMethodMap, BridgeMethodName } from "../protocol/methods.js";
 import { PrebuiltTrackRepository } from "./prebuilt-designs.js";
 
@@ -408,6 +409,60 @@ export function createOpenRCT2McpServer(clientOrOptions?: OpenRCT2Client | OpenR
           total_indexed_designs: prebuiltRepo.getAll().length,
           count: decorated.length,
           designs: decorated,
+        });
+      } catch (err) {
+        return errorText(err);
+      }
+    }
+  );
+
+  server.tool(
+    "inspect_prebuilt_track_design",
+    "Inspect a classic pre-built .TD6/.TD7 track design's exact symbolic track piece sequence, pacing, drop count, inversions, trains, and ratings for realistic custom coaster inspiration! Use this to study how iconic high-excitement RCT2 coasters structure their lift hills, drops, camelbacks, helices, inversions, and brake runs before designing your own original coaster with build_coaster.",
+    {
+      design_id: z.string().min(1).describe("design_id (or exact name) from list_prebuilt_track_designs"),
+    },
+    async (args) => {
+      try {
+        const design = prebuiltRepo.getById(args.design_id);
+        if (!design) {
+          return errorText(
+            `Unknown pre-built design '${args.design_id}'. Call list_prebuilt_track_designs first.`
+          );
+        }
+        // Run-length compress consecutive identical tokens for concise readable study
+        const compressed: string[] = [];
+        for (const el of design.track_elements) {
+          const base = TRACK_ELEM_TOKEN_BY_ID[el.track_type] ?? `raw_${el.track_type}`;
+          const tok = el.chain_lift ? `${base}[lift]` : base;
+          const prev = compressed[compressed.length - 1];
+          if (prev && (prev === tok || prev.startsWith(`${tok} x`))) {
+            const count = prev.includes(" x") ? Number(prev.split(" x")[1]) + 1 : 2;
+            compressed[compressed.length - 1] = `${tok} x${count}`;
+          } else {
+            compressed.push(tok);
+          }
+        }
+        return jsonText({
+          design_id: design.design_id,
+          name: design.name,
+          ride_type: design.ride_type,
+          excitement: design.excitement,
+          intensity: design.intensity,
+          nausea: design.nausea,
+          ride_length: design.ride_length,
+          drops: design.drops,
+          highest_drop_height: design.highest_drop_height,
+          inversions: design.inversions,
+          num_trains: design.num_trains,
+          cars_per_train: design.cars_per_train,
+          lift_hill_speed: design.lift_hill_speed,
+          space_x: design.space_x,
+          space_y: design.space_y,
+          has_on_ride_photo: design.has_on_ride_photo,
+          has_block_brakes: design.has_block_brakes,
+          piece_count: design.track_elements.length,
+          sequence_summary: compressed,
         });
       } catch (err) {
         return errorText(err);
