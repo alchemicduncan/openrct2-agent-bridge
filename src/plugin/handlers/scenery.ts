@@ -276,15 +276,12 @@ export function createSceneryHandlers(state: BridgeState) {
     async decorate_ride(params: Record<string, unknown>) {
       state.requireWritable();
       const style =
-        params.style === "forest" || params.style === "plaza" || params.style === "themed"
-          ? params.style
-          : "garden";
+        params.style === "forest" || params.style === "plaza" || params.style === "themed" ? params.style : "garden";
       const sceneryGroupFilter =
         typeof params.scenery_group === "string" && params.scenery_group.trim().length > 0
           ? params.scenery_group.trim().toLowerCase()
           : null;
-      const density =
-        params.density === "light" || params.density === "lush" ? params.density : "medium";
+      const density = params.density === "light" || params.density === "lush" ? params.density : "medium";
       const addPathFurniture = params.add_path_furniture !== false;
       const noMoney = park.getFlag("noMoney");
       const rawRequestedBudget =
@@ -559,7 +556,7 @@ export function createSceneryHandlers(state: BridgeState) {
               } else {
                 // Place furniture every 2 tiles in clean lamp / bin / bench rhythm
                 if ((x + y) % 2 !== 0) continue;
-                const slot = ((x * 3 + y) % 3 + 3) % 3;
+                const slot = (((x * 3 + y) % 3) + 3) % 3;
                 const addObj = slot === 0 ? lampIdx : slot === 1 ? binIdx : benchIdx;
                 if (addObj !== null) {
                   const w = tileToWorld(x, y);
@@ -622,8 +619,7 @@ export function createSceneryHandlers(state: BridgeState) {
 
       const maxFg = density === "light" ? 6 : density === "lush" ? 18 : 12;
       const maxBg = density === "light" ? 8 : density === "lush" ? 22 : 14;
-      const biomeTrees =
-        detectedBiome === "desert" && desertTrees.length > 0 ? desertTrees : trees;
+      const biomeTrees = detectedBiome === "desert" && desertTrees.length > 0 ? desertTrees : trees;
       const fgPool =
         style === "themed" && themedProps.length > 0
           ? [...flowers, ...shrubs, ...themedProps]
@@ -834,8 +830,7 @@ export function createSceneryHandlers(state: BridgeState) {
     async build_station_building(params: Record<string, unknown>) {
       state.requireWritable();
       const rideId = Math.trunc(requireNumber(params, "ride_id"));
-      const explicitStation =
-        typeof params.station === "number" ? clamp(Math.trunc(params.station), 0, 3) : null;
+      const explicitStation = typeof params.station === "number" ? clamp(Math.trunc(params.station), 0, 3) : null;
       const encloseBooths = params.enclose_booths !== false;
       const includePortalHeaders = params.portal_headers !== false;
       const useTrackDoors = params.use_track_doors !== false;
@@ -948,8 +943,7 @@ export function createSceneryHandlers(state: BridgeState) {
         typeof params.primary_colour === "number" ? Math.trunc(params.primary_colour) : palette.primaryColour;
       const secondaryColour =
         typeof params.secondary_colour === "number" ? Math.trunc(params.secondary_colour) : palette.secondaryColour;
-      const requestedTiers =
-        typeof params.height_tiers === "number" ? clamp(Math.trunc(params.height_tiers), 1, 4) : 2;
+      const requestedTiers = typeof params.height_tiers === "number" ? clamp(Math.trunc(params.height_tiers), 1, 4) : 2;
 
       let totalCost = 0;
       let wallsPlaced = 0;
@@ -1227,7 +1221,8 @@ export function createSceneryHandlers(state: BridgeState) {
           }
         }
         // Walk forward up to 3 departure track tiles from EndStation (and 1 arrival tile behind BeginStation)
-        const endTile = seedTiles.find((t) => t.trackType === TrackElemType.EndStation) ?? seedTiles[seedTiles.length - 1];
+        const endTile =
+          seedTiles.find((t) => t.trackType === TrackElemType.EndStation) ?? seedTiles[seedTiles.length - 1];
         if (endTile) {
           let cx = endTile.x;
           let cy = endTile.y;
@@ -1322,8 +1317,7 @@ export function createSceneryHandlers(state: BridgeState) {
         typeof params.primary_colour === "number" ? Math.trunc(params.primary_colour) : palette.primaryColour;
       const secondaryColour =
         typeof params.secondary_colour === "number" ? Math.trunc(params.secondary_colour) : palette.secondaryColour;
-      const requestedTiers =
-        typeof params.height_tiers === "number" ? clamp(Math.trunc(params.height_tiers), 1, 5) : 2;
+      const requestedTiers = typeof params.height_tiers === "number" ? clamp(Math.trunc(params.height_tiers), 1, 5) : 2;
       const useTrackDoors = params.use_track_doors !== false;
 
       const shell = await buildEnclosedShell({
@@ -1430,7 +1424,9 @@ export function createSceneryHandlers(state: BridgeState) {
             break;
           }
         }
-        const baseZ = fpEl ? fpEl.baseZ : resolveSurfaceZ(tileX, tileY, typeof params.z === "number" ? params.z : undefined);
+        const baseZ = fpEl
+          ? fpEl.baseZ
+          : resolveSurfaceZ(tileX, tileY, typeof params.z === "number" ? params.z : undefined);
         // Pick banner direction along the footpath's axis if not specified
         let dir = typeof params.direction === "number" ? Math.trunc(params.direction) & 3 : 0;
         if (typeof params.direction !== "number" && fpEl) {
@@ -1883,7 +1879,8 @@ export function createSceneryHandlers(state: BridgeState) {
       if (!spot) {
         return {
           ok: false,
-          error_message: "Could not find a clear flat owned 5x5 area for a food court. Flatten a 5x5 pad or pass explicit tile_x/tile_y.",
+          error_message:
+            "Could not find a clear flat owned 5x5 area for a food court. Flatten a 5x5 pad or pass explicit tile_x/tile_y.",
         };
       }
 
@@ -1898,7 +1895,16 @@ export function createSceneryHandlers(state: BridgeState) {
           : null;
 
       const palette = selectArchitecturePalette(x0, y0, x0 + 4, y0 + 4, sceneryGroupFilter, null, null, "building");
-      const fencePalette = selectArchitecturePalette(x0, y0, x0 + 4, y0 + 4, sceneryGroupFilter, null, null, "enclosure");
+      const fencePalette = selectArchitecturePalette(
+        x0,
+        y0,
+        x0 + 4,
+        y0 + 4,
+        sceneryGroupFilter,
+        null,
+        null,
+        "enclosure"
+      );
       const flora = collectBiomeFlora(palette.detectedBiome, sceneryGroupFilter);
       const primaryColour =
         typeof params.primary_colour === "number" ? Math.trunc(params.primary_colour) : palette.primaryColour;
@@ -1984,12 +1990,13 @@ export function createSceneryHandlers(state: BridgeState) {
 
       // Select up to 3 (or 4) complementary researched stalls (Food, Drink, Restroom, Info/Dessert/Souvenir)
       const stallPicks = pickComplementaryStalls();
-      const allStallSlots: Array<{ x: number; y: number; dir: number; backEdge: number; side: "N" | "E" | "S" | "W" }> = [
-        { x: x0 + 2, y: y0, dir: 1, backEdge: 3, side: "N" },
-        { x: x0 + 4, y: y0 + 2, dir: 0, backEdge: 2, side: "E" },
-        { x: x0 + 2, y: y0 + 4, dir: 3, backEdge: 1, side: "S" },
-        { x: x0, y: y0 + 2, dir: 2, backEdge: 0, side: "W" },
-      ];
+      const allStallSlots: Array<{ x: number; y: number; dir: number; backEdge: number; side: "N" | "E" | "S" | "W" }> =
+        [
+          { x: x0 + 2, y: y0, dir: 1, backEdge: 3, side: "N" },
+          { x: x0 + 4, y: y0 + 2, dir: 0, backEdge: 2, side: "E" },
+          { x: x0 + 2, y: y0 + 4, dir: 3, backEdge: 1, side: "S" },
+          { x: x0, y: y0 + 2, dir: 2, backEdge: 0, side: "W" },
+        ];
       const stallSlots = allStallSlots.filter((s) => s.side !== usedConnectorSide);
 
       const stallsBuilt: Array<{ ride_id: number; name: string; tile_x: number; tile_y: number }> = [];
@@ -2106,8 +2113,7 @@ export function createSceneryHandlers(state: BridgeState) {
       const additions = findPathAdditions();
       for (let i = 0; i < ringTiles.length && totalCost < budget; i++) {
         const rt = ringTiles[i];
-        const addObj =
-          i % 3 === 0 ? additions.bench : i % 3 === 1 ? additions.bin : additions.lamp;
+        const addObj = i % 3 === 0 ? additions.bench : i % 3 === 1 ? additions.bin : additions.lamp;
         if (addObj === null) continue;
         const w = tileToWorld(rt.x, rt.y);
         const aRes = await executeActionAsync("footpathadditionplace", {
@@ -2278,7 +2284,9 @@ export function createSceneryHandlers(state: BridgeState) {
       const primaryColour =
         typeof params.primary_colour === "number" ? Math.trunc(params.primary_colour) : fencePalette.primaryColour;
       const secondaryColour =
-        typeof params.secondary_colour === "number" ? Math.trunc(params.secondary_colour) : fencePalette.secondaryColour;
+        typeof params.secondary_colour === "number"
+          ? Math.trunc(params.secondary_colour)
+          : fencePalette.secondaryColour;
 
       // Build hollow single-tile walkway ring inset by 1 tile from outer garden border
       const pathStyle = resolvePathStyleAt(cx, cy, false);
@@ -2621,10 +2629,12 @@ function collectBiomeFlora(
     const groups = groupByItemId.get(o.identifier) ?? [];
     const cat = classifySceneryCategory("small_scenery", o.name, o.identifier, groups);
     const label = `${o.name} ${o.identifier}`.toLowerCase();
-    const isDesert = label.includes("cactus") || label.includes("agave") || label.includes("yucca") || label.includes("joshua");
+    const isDesert =
+      label.includes("cactus") || label.includes("agave") || label.includes("yucca") || label.includes("joshua");
     const isPalm = label.includes("palm") || label.includes("banana");
     const isSnow = label.includes("snow") || label.includes("frost") || label.includes("ice");
-    const isSpooky = label.includes("dead") || label.includes("skeleton") || label.includes("skull") || label.includes("gravestone");
+    const isSpooky =
+      label.includes("dead") || label.includes("skeleton") || label.includes("skull") || label.includes("gravestone");
 
     if (cat === "tree") {
       if (biome === "desert") {
@@ -2669,12 +2679,7 @@ function findPlacedWallClearanceZ(tx: number, ty: number, baseZ: number, edge: n
   return baseZ + 16;
 }
 
-function findPlacedSmallSceneryClearanceZ(
-  tx: number,
-  ty: number,
-  baseZ: number,
-  objectIndex: number
-): number | null {
+function findPlacedSmallSceneryClearanceZ(tx: number, ty: number, baseZ: number, objectIndex: number): number | null {
   const tile = map.getTile(tx, ty);
   for (let i = 0; i < tile.numElements; i++) {
     const el = tile.getElement(i);
@@ -2826,10 +2831,8 @@ function detectBoundaryPortals(
       }
     }
     if (!matchedOuter && tA.ride === targetRideId) {
-      const isBeginBack =
-        tA.trackType === TrackElemType.BeginStation && ((tA.direction + 2) & 3) === edge;
-      const isEndFront =
-        tA.trackType === TrackElemType.EndStation && (tA.direction & 3) === edge;
+      const isBeginBack = tA.trackType === TrackElemType.BeginStation && ((tA.direction + 2) & 3) === edge;
+      const isEndFront = tA.trackType === TrackElemType.EndStation && (tA.direction & 3) === edge;
       if (isBeginBack || isEndFront) {
         bands.push({
           lowZ: tA.baseZ,
@@ -2977,7 +2980,15 @@ async function buildEnclosedShell(opts: {
   } = opts;
 
   if (palette.wallIndex === null || footprint.size === 0 || budget <= 0) {
-    return { wallsPlaced: 0, roofsPlaced: 0, trackPortals: 0, trackDoorsPlaced: 0, pathDoorways: 0, roofZ: 0, totalCost: 0 };
+    return {
+      wallsPlaced: 0,
+      roofsPlaced: 0,
+      trackPortals: 0,
+      trackDoorsPlaced: 0,
+      pathDoorways: 0,
+      roofZ: 0,
+      totalCost: 0,
+    };
   }
 
   interface PerimeterEdgeInfo {
@@ -3026,7 +3037,15 @@ async function buildEnclosedShell(opts: {
   }
 
   if (coords.length === 0 || !Number.isFinite(minFloorZ)) {
-    return { wallsPlaced: 0, roofsPlaced: 0, trackPortals: 0, trackDoorsPlaced: 0, pathDoorways: 0, roofZ: 0, totalCost: 0 };
+    return {
+      wallsPlaced: 0,
+      roofsPlaced: 0,
+      trackPortals: 0,
+      trackDoorsPlaced: 0,
+      pathDoorways: 0,
+      roofZ: 0,
+      totalCost: 0,
+    };
   }
 
   let totalCost = 0;
@@ -3069,11 +3088,7 @@ async function buildEnclosedShell(opts: {
   // Compute uniform building roofline flush with wall tiers, clearing all tracks/booths AND fitting header courses above portals!
   const refFloorZ = floorOverrideZ !== undefined ? Math.max(minFloorZ, floorOverrideZ) : minFloorZ;
   const headerAllowance = includePortalHeaders && maxPortalHighZ > 0 ? maxPortalHighZ + wallStepZ : 0;
-  const rawTargetRoofZ = Math.max(
-    maxElementClearZ,
-    refFloorZ + requestedTiers * wallStepZ,
-    headerAllowance
-  );
+  const rawTargetRoofZ = Math.max(maxElementClearZ, refFloorZ + requestedTiers * wallStepZ, headerAllowance);
   const roofSteps = Math.max(1, Math.ceil((rawTargetRoofZ - minFloorZ) / wallStepZ));
   const roofZ = minFloorZ + roofSteps * wallStepZ;
 
@@ -3346,7 +3361,11 @@ function selectArchitecturePalette(
     if (!park.research.isObjectResearched("wall", w.index)) continue;
     const groups = groupByItemId.get(w.identifier) ?? [];
     const label = `${w.name} ${w.identifier} ${groups.join(" ")}`.toLowerCase();
-    if ((label.includes("door") || label.includes("portcullis") || label.includes("gate")) && !label.includes("fence") && !label.includes("sign")) {
+    if (
+      (label.includes("door") || label.includes("portcullis") || label.includes("gate")) &&
+      !label.includes("fence") &&
+      !label.includes("sign")
+    ) {
       let dScore = 20;
       if (sceneryGroupFilter && groups.some((g) => g.toLowerCase().includes(sceneryGroupFilter))) {
         dScore += 100;
@@ -3354,7 +3373,10 @@ function selectArchitecturePalette(
       if (label.includes("door")) dScore += 15;
       if (detectedBiome === "desert" && (label.includes("egypt") || label.includes("wood") || label.includes("mine"))) {
         dScore += 15;
-      } else if (detectedBiome === "temperate" && (label.includes("wood") || label.includes("castle") || label.includes("stone"))) {
+      } else if (
+        detectedBiome === "temperate" &&
+        (label.includes("wood") || label.includes("castle") || label.includes("stone"))
+      ) {
         dScore += 15;
       }
       if (dScore > bestDoorScore) {
@@ -3499,7 +3521,10 @@ function selectArchitecturePalette(
     if (label.includes("flat") || label.includes("tile") || label.includes("wood") || label.includes("corrugated")) {
       score += 12;
     }
-    if (detectedBiome === "desert" && (label.includes("egypt") || label.includes("sand") || label.includes("roman") || label.includes("tile"))) {
+    if (
+      detectedBiome === "desert" &&
+      (label.includes("egypt") || label.includes("sand") || label.includes("roman") || label.includes("tile"))
+    ) {
       score += 15;
     }
     if (score > bestRoofScore) {

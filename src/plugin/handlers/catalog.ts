@@ -1,13 +1,13 @@
+import { getRideTrackCapabilities } from "../../protocol/coasters.js";
 import {
   FLAT_RIDE_SPECS,
   FootpathSurfaceFlag,
+  getRideSpecialElements,
   RIDE_MODE_NAME_BY_ID,
   RIDE_TYPE_CATALOG,
   TRACK_ELEM_TOKEN_BY_ID,
   TRACK_GROUP_NAME_BY_ID,
-  getRideSpecialElements,
 } from "../../protocol/constants.js";
-import { getRideTrackCapabilities } from "../../protocol/coasters.js";
 import { JsonRpcErrorCode } from "../../protocol/jsonrpc.js";
 import type {
   MusicCatalogEntry,
@@ -22,7 +22,10 @@ import { BridgeRpcError, type BridgeState } from "../config.js";
 import { clamp, requireNumber } from "../helpers.js";
 import { findDominantParkPathStyle, isEditorOnlySurfaceObject, isQueueSurfaceObject } from "../path-connect.js";
 
-export function classifyAdditionKind(name: string, identifier: string): "bench" | "bin" | "lamp" | "queue_tv" | "other" {
+export function classifyAdditionKind(
+  name: string,
+  identifier: string
+): "bench" | "bin" | "lamp" | "queue_tv" | "other" {
   const s = `${name} ${identifier}`.toLowerCase();
   if (s.includes("tv") || s.includes("queue") || s.includes("qtv")) return "queue_tv";
   if (s.includes("bench") || s.includes("seat")) return "bench";
@@ -161,8 +164,7 @@ export function createCatalogHandlers(state: BridgeState) {
           supported_modes: meta
             ? meta.ride_modes.map((id) => ({ id, name: RIDE_MODE_NAME_BY_ID[id] ?? `mode_${id}` }))
             : [],
-          operating_range:
-            meta && meta.operating_max > 0 ? { min: meta.operating_min, max: meta.operating_max } : null,
+          operating_range: meta && meta.operating_max > 0 ? { min: meta.operating_min, max: meta.operating_max } : null,
           allow_music: meta?.allow_music ?? false,
         });
       }
@@ -197,7 +199,12 @@ export function createCatalogHandlers(state: BridgeState) {
       }
       if (caps.hasLargeCorkscrew) recommendedMacros.push("large_corkscrew_left", "large_corkscrew_right");
       if (caps.hasHelixDown) {
-        recommendedMacros.push("helix_left_down:1", "helix_right_down:1", "helix_left_down_large:1", "helix_right_down_large:1");
+        recommendedMacros.push(
+          "helix_left_down:1",
+          "helix_right_down:1",
+          "helix_left_down_large:1",
+          "helix_right_down_large:1"
+        );
       }
       if (caps.hasHelixUp) {
         recommendedMacros.push("helix_left_up:1", "helix_right_up:1");
@@ -293,12 +300,14 @@ export function createCatalogHandlers(state: BridgeState) {
         name: o.name,
       }));
       const dominant = findDominantParkPathStyle();
-      const domSurf = dominant.surfaceObject !== null
-        ? surfaces.find((s) => s.object_index === dominant.surfaceObject) ?? null
-        : null;
-      const domRail = dominant.railingsObject !== null
-        ? railings.find((r) => r.object_index === dominant.railingsObject) ?? null
-        : null;
+      const domSurf =
+        dominant.surfaceObject !== null
+          ? (surfaces.find((s) => s.object_index === dominant.surfaceObject) ?? null)
+          : null;
+      const domRail =
+        dominant.railingsObject !== null
+          ? (railings.find((r) => r.object_index === dominant.railingsObject) ?? null)
+          : null;
       return {
         surfaces,
         railings,

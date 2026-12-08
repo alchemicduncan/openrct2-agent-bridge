@@ -25,9 +25,7 @@ export interface JsonRpcErrorResponse {
   error: JsonRpcError;
 }
 
-export type JsonRpcResponse<R = unknown> =
-  | JsonRpcSuccessResponse<R>
-  | JsonRpcErrorResponse;
+export type JsonRpcResponse<R = unknown> = JsonRpcSuccessResponse<R> | JsonRpcErrorResponse;
 
 export const JsonRpcErrorCode = {
   ParseError: -32700,
@@ -45,10 +43,7 @@ export const JsonRpcErrorCode = {
   Busy: -32012,
 } as const;
 
-export function makeSuccessResponse<R>(
-  id: JsonRpcId | null,
-  result: R
-): JsonRpcSuccessResponse<R> {
+export function makeSuccessResponse<R>(id: JsonRpcId | null, result: R): JsonRpcSuccessResponse<R> {
   return { jsonrpc: "2.0", id, result };
 }
 

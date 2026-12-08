@@ -1,15 +1,15 @@
 import {
+  advanceTrackCursor,
   DirectionDelta,
   RIDE_TYPE_CATALOG,
   SYMBOLIC_TRACK_PIECES,
   TILE_SIZE,
   TRACK_ELEM_ID_BY_TOKEN,
   TRACK_GROUP_ID_BY_NAME,
-  TrackElemType,
-  advanceTrackCursor,
-  worldToTile,
   type TrackCursorWorld,
+  TrackElemType,
   type TrackSegmentGeometry,
+  worldToTile,
 } from "./constants.js";
 
 export interface ResolvedTrackStep {
@@ -350,12 +350,7 @@ export function expandSymbolicPieces(tokens: string[]): ResolvedTrackStep[] {
     const exactId = TRACK_ELEM_ID_BY_TOKEN[name];
     if (exactId !== undefined) {
       const repeats = Math.max(1, count);
-      const defaultBrake =
-        exactId === TrackElemType.Brakes
-          ? 4
-          : exactId === TrackElemType.Booster
-            ? 10
-            : 0;
+      const defaultBrake = exactId === TrackElemType.Brakes ? 4 : exactId === TrackElemType.Booster ? 10 : 0;
       for (let i = 0; i < repeats; i++) {
         pushPiece(name, exactId, explicitLift, defaultBrake);
       }
@@ -417,10 +412,7 @@ export function simulateTrackSequence(
   }
 
   const closed =
-    cursor.x === start.x &&
-    cursor.y === start.y &&
-    cursor.z === start.z &&
-    cursor.direction === start.direction;
+    cursor.x === start.x && cursor.y === start.y && cursor.z === start.z && cursor.direction === start.direction;
 
   return { endCursor: cursor, closed, positions };
 }
@@ -517,8 +509,7 @@ export function autoCloseTrackCircuit(
 
   // Height adjustment macro to place on one of the closing straight legs
   const zSteps = dz / 16;
-  const zTokens: string[] =
-    zSteps > 0 ? [`lift:${zSteps - 1}`] : zSteps < 0 ? [`drop:${-zSteps - 1}`] : [];
+  const zTokens: string[] = zSteps > 0 ? [`lift:${zSteps - 1}`] : zSteps < 0 ? [`drop:${-zSteps - 1}`] : [];
   const zTileLen = zSteps === 0 ? 0 : Math.abs(zSteps) + 1;
 
   // Pre-build occupied 3D grid cells of the existing track (excluding start tile so final piece can enter it)
@@ -1057,12 +1048,7 @@ export function buildPresetCoasterTokens(opts: CoasterPresetOptions): string[] {
   const outwardPad = maxLegLen - outwardBaseLen;
   const returnPad = maxLegLen - returnTotalBase;
 
-  const outwardTokens: string[] = [
-    `station:${stationLen}`,
-    "flat:1",
-    `lift:${liftH}`,
-    `flat:${1 + outwardPad}`,
-  ];
+  const outwardTokens: string[] = [`station:${stationLen}`, "flat:1", `lift:${liftH}`, `flat:${1 + outwardPad}`];
   const returnTokens: string[] =
     returnPad > 0
       ? [...returnMidTokens.slice(0, -2), `flat:${returnPad}`, ...returnMidTokens.slice(-2)]

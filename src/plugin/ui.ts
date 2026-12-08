@@ -1,5 +1,5 @@
 import type { BridgeMode } from "../protocol/methods.js";
-import { hasUi, type BridgeState } from "./config.js";
+import { type BridgeState, hasUi } from "./config.js";
 
 const WINDOW_CLASSIFICATION = "agent-bridge-control";
 
@@ -153,11 +153,7 @@ export function openAgentBridgeWindow(state: BridgeState): void {
         scrollbars: "vertical",
         isStriped: true,
         showColumnHeaders: true,
-        columns: [
-          { header: "Date", width: 72 },
-          { header: "Action", width: 112 },
-          { header: "Details" },
-        ],
+        columns: [{ header: "Date", width: 72 }, { header: "Action", width: 112 }, { header: "Details" }],
         items: buildActivityRows(state),
         onClick: (row: number) => {
           const log = state.getActivityLog();
@@ -195,10 +191,7 @@ function formatStatusLine(state: BridgeState): string {
 function buildActivityRows(state: BridgeState): ListViewItem[] {
   return state.getActivityLog().map((entry) => {
     const prefix = entry.ok ? "" : "[ERR] ";
-    const loc =
-      entry.tile_x !== undefined && entry.tile_y !== undefined
-        ? ` @(${entry.tile_x},${entry.tile_y})`
-        : "";
+    const loc = entry.tile_x !== undefined && entry.tile_y !== undefined ? ` @(${entry.tile_x},${entry.tile_y})` : "";
     return [entry.time_str, entry.method, `${prefix}${entry.summary}${loc}`];
   });
 }

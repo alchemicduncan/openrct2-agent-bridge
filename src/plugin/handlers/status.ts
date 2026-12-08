@@ -1,7 +1,7 @@
 import { JsonRpcErrorCode } from "../../protocol/jsonrpc.js";
 import type { GameStatusResult, PingResult, StepSimulationResult } from "../../protocol/methods.js";
-import { BridgeRpcError, hasUi, type BridgeState } from "../config.js";
-import { getGameDateInfo, type EventRingBuffer } from "../events.js";
+import { BridgeRpcError, type BridgeState, hasUi } from "../config.js";
+import { type EventRingBuffer, getGameDateInfo } from "../events.js";
 import { clamp, executeActionAsync, requireBoolean, requireNumber, requireString } from "../helpers.js";
 import { buildParkSummary } from "./park.js";
 
@@ -83,8 +83,7 @@ export function createStatusHandlers(state: BridgeState, events: EventRingBuffer
 
       const pauseAfter = params.pause_after !== false;
       const stopOnScenarioEnd = params.stop_on_scenario_end !== false;
-      const desiredSpeed =
-        typeof params.speed === "number" ? clamp(Math.trunc(params.speed), 1, 8) : undefined;
+      const desiredSpeed = typeof params.speed === "number" ? clamp(Math.trunc(params.speed), 1, 8) : undefined;
 
       const prevSpeed = context.gameSpeed;
       const startEventSeq = events.getLatestSeq();

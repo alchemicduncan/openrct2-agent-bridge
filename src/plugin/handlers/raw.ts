@@ -31,7 +31,7 @@ export function createRawHandlers(state: BridgeState, events: EventRingBuffer) {
       const tileY = typeof args.y === "number" ? Math.floor(args.y / 32) : undefined;
       state.recordActivity({
         method: `raw:${action}`,
-        summary: outcome.ok ? `cost=${outcome.cost ?? 0}` : outcome.error_message ?? "failed",
+        summary: outcome.ok ? `cost=${outcome.cost ?? 0}` : (outcome.error_message ?? "failed"),
         ok: outcome.ok,
         tile_x: tileX,
         tile_y: tileY,

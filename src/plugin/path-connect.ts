@@ -237,7 +237,7 @@ export function resolvePathStyleAt(
 
   let surfaceObject: number | null =
     typeof overrides?.surfaceObject === "number"
-      ? validIndex(Math.trunc(overrides.surfaceObject), isQueue) ?? Math.trunc(overrides.surfaceObject)
+      ? (validIndex(Math.trunc(overrides.surfaceObject), isQueue) ?? Math.trunc(overrides.surfaceObject))
       : null;
   let railingsObject: number | null =
     typeof overrides?.railingsObject === "number" ? Math.trunc(overrides.railingsObject) : null;
@@ -266,7 +266,8 @@ export function resolvePathStyleAt(
         surfaceObject = resolveDefaultPathSurface(true, overrides?.rideId);
       }
       if (railingsObject === null) {
-        railingsObject = nearbyNormal.railingsObject ?? findDominantParkPathStyle().railingsObject ?? resolveDefaultRailings();
+        railingsObject =
+          nearbyNormal.railingsObject ?? findDominantParkPathStyle().railingsObject ?? resolveDefaultRailings();
       }
     } else {
       if (surfaceObject === null) {
@@ -316,12 +317,7 @@ export function findQueueTvAdditionIndex(): number | null {
   }
 }
 
-export function tileHasFootpath(
-  tileX: number,
-  tileY: number,
-  rideZ: number,
-  allowQueue: boolean
-): boolean {
+export function tileHasFootpath(tileX: number, tileY: number, rideZ: number, allowQueue: boolean): boolean {
   if (tileX < 0 || tileY < 0 || tileX >= map.size.x || tileY >= map.size.y) return false;
   const tile = map.getTile(tileX, tileY);
   for (let i = 0; i < tile.numElements; i++) {
@@ -507,7 +503,13 @@ export async function autoConnectBoothPath(
     railingsObject?: number;
     rideId?: number;
   }
-): Promise<{ connected: boolean; cost: number; tiles_placed: number; surface_object?: number; railings_object?: number }> {
+): Promise<{
+  connected: boolean;
+  cost: number;
+  tiles_placed: number;
+  surface_object?: number;
+  railings_object?: number;
+}> {
   const maxDist = options?.maxDist ?? 12;
   const targetQueueLength = options?.targetQueueLength ?? (isQueue ? 3 : 1);
   const startX = slot.path_tile_x;
@@ -686,10 +688,7 @@ export interface RideAppearanceOptions {
   colour_scheme_index?: number;
 }
 
-export async function applyRideAppearance(
-  rideId: number,
-  opts: RideAppearanceOptions
-): Promise<void> {
+export async function applyRideAppearance(rideId: number, opts: RideAppearanceOptions): Promise<void> {
   const schemeIdx = opts.colour_scheme_index ?? 0;
   const pairs: Array<[number, number | undefined]> = [
     [RideAppearanceTypeCode.track_main, opts.track_main],

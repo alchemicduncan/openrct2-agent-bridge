@@ -5,12 +5,12 @@
  */
 
 import {
+  advanceTrackCursor,
   DirectionDelta,
   HEIGHT_STEP_Z,
+  rotateCoordsXY,
   TILE_SIZE,
   TrackElemType,
-  advanceTrackCursor,
-  rotateCoordsXY,
   tileToWorld,
   worldToTile,
 } from "../protocol/constants.js";
@@ -416,11 +416,7 @@ export function evaluateTrackPlacement(
       : 0;
 
   // Lower score is better: heavily avoid crowding other rides and high terrain stilts; reward path proximity!
-  const score =
-    bufferConflicts * 25 +
-    zLift * 3 +
-    Math.min(nearestPathDist, 40) * 2 +
-    nearDist * 1.5;
+  const score = bufferConflicts * 25 + zLift * 3 + Math.min(nearestPathDist, 40) * 2 + nearDist * 1.5;
 
   return {
     ok: true,

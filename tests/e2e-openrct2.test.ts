@@ -1,4 +1,4 @@
-import { spawn, type ChildProcess } from "node:child_process";
+import { type ChildProcess, spawn } from "node:child_process";
 import * as fs from "node:fs";
 import * as net from "node:net";
 import * as os from "node:os";
@@ -109,12 +109,7 @@ describe("Real OpenRCT2 Headless E2E Tests", () => {
     const logs: string[] = [];
     proc = spawn(
       openrct2Cli,
-      [
-        ...extraArgs,
-        "--headless",
-        `--user-data-path=${tempDir}`,
-        `--openrct2-data-path=${openrct2Data}`,
-      ],
+      [...extraArgs, "--headless", `--user-data-path=${tempDir}`, `--openrct2-data-path=${openrct2Data}`],
       { stdio: ["ignore", "pipe", "pipe"] }
     );
     proc.stdout?.on("data", (d: Buffer) => logs.push(d.toString()));
@@ -414,7 +409,9 @@ describe("Real OpenRCT2 Headless E2E Tests", () => {
         expect(parkRenamed.ok).toBe(true);
 
         const ridesNow = (await client.invoke("list_rides", {})).rides;
-        expect(ridesNow.some((r) => r.id === coaster.ride_id && r.name === "E2E Custom Auto-Closed Coaster")).toBe(true);
+        expect(ridesNow.some((r) => r.id === coaster.ride_id && r.name === "E2E Custom Auto-Closed Coaster")).toBe(
+          true
+        );
       }
 
       // 4. Build a stall next to a placed footpath and verify auto_face_path sets direction cleanly!
@@ -444,9 +441,7 @@ describe("Real OpenRCT2 Headless E2E Tests", () => {
 
       const landX = anchorX;
       const landY = anchorY + 11;
-      const beforeTile = (
-        await client.invoke("get_map_region", { x: landX, y: landY, width: 1, height: 1 })
-      ).tiles[0];
+      const beforeTile = (await client.invoke("get_map_region", { x: landX, y: landY, width: 1, height: 1 })).tiles[0];
       const raised = await client.invoke("raise_land", {
         x1: landX,
         y1: landY,
@@ -454,9 +449,7 @@ describe("Real OpenRCT2 Headless E2E Tests", () => {
         y2: landY,
       });
       expect(raised.ok, `raise_land failed: ${raised.error_message}`).toBe(true);
-      const afterRaise = (
-        await client.invoke("get_map_region", { x: landX, y: landY, width: 1, height: 1 })
-      ).tiles[0];
+      const afterRaise = (await client.invoke("get_map_region", { x: landX, y: landY, width: 1, height: 1 })).tiles[0];
       expect(afterRaise.surface_z).toBe(beforeTile.surface_z + 16);
 
       const flattened = await client.invoke("flatten_land", {
@@ -593,22 +586,19 @@ describe("Real OpenRCT2 Headless E2E Tests", () => {
               buffer: 1,
               name: "E2E Auto-Relocated Coaster",
             });
-            expect(
-              relocatedCoaster.ok,
-              `auto_relocate coaster failed: ${relocatedCoaster.error_message}`
-            ).toBe(true);
+            expect(relocatedCoaster.ok, `auto_relocate coaster failed: ${relocatedCoaster.error_message}`).toBe(true);
             expect(relocatedCoaster.relocated).toBe(true);
           }
 
           // 8. Verify REAL pre-built .TD6 track design parsing + zero-collision placement!
           // First top up bank loan to max so the E2E park has enough cash for a 3rd coaster!
           const parkBeforePrebuilt = await client.invoke("get_park_summary", {});
-      expect(parkBeforePrebuilt.objective_progress).toBeDefined();
-      expect(parkBeforePrebuilt.objective_progress!.summary.length).toBeGreaterThan(10);
-      const objProg = await client.invoke("get_objective_progress", {});
-      expect(objProg.objective_type).toBe(parkBeforePrebuilt.objective.type);
-      expect(objProg.percent_complete).toBeGreaterThanOrEqual(0);
-      expect(objProg.recommended_actions.length).toBeGreaterThan(0);
+          expect(parkBeforePrebuilt.objective_progress).toBeDefined();
+          expect(parkBeforePrebuilt.objective_progress!.summary.length).toBeGreaterThan(10);
+          const objProg = await client.invoke("get_objective_progress", {});
+          expect(objProg.objective_type).toBe(parkBeforePrebuilt.objective.type);
+          expect(objProg.percent_complete).toBeGreaterThanOrEqual(0);
+          expect(objProg.recommended_actions.length).toBeGreaterThan(0);
           if (parkBeforePrebuilt.max_bank_loan > parkBeforePrebuilt.bank_loan) {
             await client.invoke("set_loan", { amount: parkBeforePrebuilt.max_bank_loan });
           }
@@ -623,7 +613,9 @@ describe("Real OpenRCT2 Headless E2E Tests", () => {
             });
             expect(matches.length).toBeGreaterThan(0);
             // Pick a compact design that fits comfortably within remaining scenario cash
-            const chosen = matches.slice().sort((a, b) => a.design.track_elements.length - b.design.track_elements.length)[0];
+            const chosen = matches
+              .slice()
+              .sort((a, b) => a.design.track_elements.length - b.design.track_elements.length)[0];
             const placedPrebuilt = await client.invoke(
               "place_prebuilt_track",
               {

@@ -1,20 +1,20 @@
 import {
   autoCloseTrackCircuit,
   buildPresetCoasterTokens,
+  type CoasterPresetName,
   expandSymbolicPieces,
   resolveAutoCoasterPreset,
   simulateTrackSequence,
-  type CoasterPresetName,
 } from "../../protocol/coasters.js";
 import {
+  advanceTrackCursor,
   DirectionDelta,
   HEIGHT_STEP_Z,
   RideSetSettingCode,
   RideStatusCode,
+  rotateCoordsXY,
   TILE_SIZE,
   TrackElemType,
-  advanceTrackCursor,
-  rotateCoordsXY,
   tileToWorld,
   worldToTile,
 } from "../../protocol/constants.js";
@@ -75,28 +75,17 @@ export function createCoasterHandlers(state: BridgeState) {
       const direction = Math.trunc(requireNumber(params, "direction")) & 3;
       const rawPieces = params.pieces;
       if (!Array.isArray(rawPieces) || rawPieces.length === 0) {
-        throw new BridgeRpcError(
-          JsonRpcErrorCode.InvalidParams,
-          "'pieces' must be a non-empty array of track tokens"
-        );
+        throw new BridgeRpcError(JsonRpcErrorCode.InvalidParams, "'pieces' must be a non-empty array of track tokens");
       }
 
       const ride = map.getRide(rideId);
-      const rideType =
-        typeof params.ride_type === "number"
-          ? Math.trunc(params.ride_type)
-          : ride
-            ? ride.type
-            : 0;
+      const rideType = typeof params.ride_type === "number" ? Math.trunc(params.ride_type) : ride ? ride.type : 0;
 
-      let steps;
+      let steps: ReturnType<typeof expandSymbolicPieces>;
       try {
         steps = expandSymbolicPieces(rawPieces.map(String));
       } catch (err) {
-        throw new BridgeRpcError(
-          JsonRpcErrorCode.InvalidParams,
-          err instanceof Error ? err.message : String(err)
-        );
+        throw new BridgeRpcError(JsonRpcErrorCode.InvalidParams, err instanceof Error ? err.message : String(err));
       }
 
       const startWorld = tileToWorld(tileX, tileY);
@@ -212,11 +201,7 @@ export function createCoasterHandlers(state: BridgeState) {
         1,
         8
       );
-      const liftHeight = clamp(
-        typeof params.lift_height === "number" ? Math.trunc(params.lift_height) : 7,
-        1,
-        12
-      );
+      const liftHeight = clamp(typeof params.lift_height === "number" ? Math.trunc(params.lift_height) : 7, 1, 12);
       const allowOpenCircuit = params.allow_open_circuit === true;
       const autoClose = allowOpenCircuit ? false : params.auto_close !== false;
       const autoConnectPaths = params.auto_connect_paths !== false;
@@ -229,9 +214,7 @@ export function createCoasterHandlers(state: BridgeState) {
         tokens = params.pieces.map(String);
       } else {
         const rawPreset = typeof params.preset === "string" ? params.preset : "auto";
-        const presetName: CoasterPresetName = VALID_PRESETS.has(rawPreset)
-          ? (rawPreset as CoasterPresetName)
-          : "auto";
+        const presetName: CoasterPresetName = VALID_PRESETS.has(rawPreset) ? (rawPreset as CoasterPresetName) : "auto";
         presetUsed = presetName === "auto" ? resolveAutoCoasterPreset(rideType) : presetName;
         tokens = buildPresetCoasterTokens({
           preset: presetName,
@@ -244,14 +227,11 @@ export function createCoasterHandlers(state: BridgeState) {
         });
       }
 
-      let initialSteps;
+      let initialSteps: ReturnType<typeof expandSymbolicPieces>;
       try {
         initialSteps = expandSymbolicPieces(tokens);
       } catch (err) {
-        throw new BridgeRpcError(
-          JsonRpcErrorCode.InvalidParams,
-          err instanceof Error ? err.message : String(err)
-        );
+        throw new BridgeRpcError(JsonRpcErrorCode.InvalidParams, err instanceof Error ? err.message : String(err));
       }
 
       const startWorld = tileToWorld(requestedTileX, requestedTileY);
@@ -259,15 +239,10 @@ export function createCoasterHandlers(state: BridgeState) {
 
       let steps = initialSteps;
       let closingTokens: string[] = [];
-      let sim;
+      let sim: ReturnType<typeof simulateTrackSequence>;
 
       if (autoClose) {
-        const closedRes = autoCloseTrackCircuit(
-          startCursor,
-          initialSteps,
-          (t) => context.getTrackSegment(t),
-          rideType
-        );
+        const closedRes = autoCloseTrackCircuit(startCursor, initialSteps, (t) => context.getTrackSegment(t), rideType);
         if (!closedRes.closed) {
           const endTile = worldToTile(closedRes.sim.endCursor.x, closedRes.sim.endCursor.y);
           return {
@@ -312,14 +287,10 @@ export function createCoasterHandlers(state: BridgeState) {
       // Compute relative booth offsets (at dir=0) so zero-collision placement search checks booths too
       const defaultSide: "left" | "right" = turnDirection === "right" ? "left" : "right";
       const entranceSide: "left" | "right" =
-        params.entrance_side === "left" || params.entrance_side === "right"
-          ? params.entrance_side
-          : defaultSide;
+        params.entrance_side === "left" || params.entrance_side === "right" ? params.entrance_side : defaultSide;
 
       const rightTurnSeg = context.getTrackSegment(TrackElemType.RightQuarterTurn3Tiles);
-      const rightDeltaDir = rightTurnSeg
-        ? (rightTurnSeg.endDirection - rightTurnSeg.beginDirection + 4) & 3
-        : 3;
+      const rightDeltaDir = rightTurnSeg ? (rightTurnSeg.endDirection - rightTurnSeg.beginDirection + 4) & 3 : 3;
 
       const explicitEntranceSide =
         params.entrance_side === "right" ? "right" : params.entrance_side === "left" ? "left" : null;
@@ -335,9 +306,7 @@ export function createCoasterHandlers(state: BridgeState) {
         for (let i = 0; i < steps.length; i++) {
           const tt = steps[i].track_type;
           const isSt =
-            tt === TrackElemType.BeginStation ||
-            tt === TrackElemType.MiddleStation ||
-            tt === TrackElemType.EndStation;
+            tt === TrackElemType.BeginStation || tt === TrackElemType.MiddleStation || tt === TrackElemType.EndStation;
           if (isSt) {
             stationTiles.push(worldToTile(simPositions[i].x, simPositions[i].y));
           } else if (stationTiles.length > 0) {
@@ -413,10 +382,8 @@ export function createCoasterHandlers(state: BridgeState) {
       };
 
       // Build dir=0 relative booth descriptors for fast collision evaluator
-      const simZero = simulateTrackSequence(
-        { x: 0, y: 0, z: 0, direction: 0 },
-        steps,
-        (t) => context.getTrackSegment(t)
+      const simZero = simulateTrackSequence({ x: 0, y: 0, z: 0, direction: 0 }, steps, (t) =>
+        context.getTrackSegment(t)
       );
       const zeroBooths = buildBoothsForSim(0, 0, 0, simZero.positions);
       const relEntrances: PlaceableEntrance[] = [
@@ -438,14 +405,10 @@ export function createCoasterHandlers(state: BridgeState) {
 
       // Zero-collision candidate selection: try requested spot first; if obstructed & auto_relocate, search nearby!
       const candidateSpots: Array<{ tile_x: number; tile_y: number; z: number; direction: number }> = [];
-      const reqEval = evaluateTrackPlacement(
-        requestedTileX,
-        requestedTileY,
-        requestedDirection,
-        steps,
-        relEntrances,
-        { fixedZ: explicitZ, buffer }
-      );
+      const reqEval = evaluateTrackPlacement(requestedTileX, requestedTileY, requestedDirection, steps, relEntrances, {
+        fixedZ: explicitZ,
+        buffer,
+      });
       if (reqEval.ok) {
         candidateSpots.push({
           tile_x: reqEval.tile_x,
@@ -490,9 +453,7 @@ export function createCoasterHandlers(state: BridgeState) {
       }
 
       const entranceStyle =
-        typeof params.entrance_style === "number"
-          ? Math.trunc(params.entrance_style)
-          : getDefaultEntranceStyle();
+        typeof params.entrance_style === "number" ? Math.trunc(params.entrance_style) : getDefaultEntranceStyle();
 
       let lastFailure: Record<string, unknown> | null = null;
       let tileX = requestedTileX;
@@ -520,10 +481,8 @@ export function createCoasterHandlers(state: BridgeState) {
         direction = cand.direction;
 
         const candWorld = tileToWorld(tileX, tileY);
-        sim = simulateTrackSequence(
-          { x: candWorld.x, y: candWorld.y, z, direction },
-          steps,
-          (t) => context.getTrackSegment(t)
+        sim = simulateTrackSequence({ x: candWorld.x, y: candWorld.y, z, direction }, steps, (t) =>
+          context.getTrackSegment(t)
         );
         endTile = worldToTile(sim.endCursor.x, sim.endCursor.y);
         const booths = buildBoothsForSim(tileX, tileY, direction, sim.positions);
@@ -655,8 +614,7 @@ export function createCoasterHandlers(state: BridgeState) {
             tile_y: tileY,
             z,
             direction,
-            relocated:
-              tileX !== requestedTileX || tileY !== requestedTileY || direction !== requestedDirection,
+            relocated: tileX !== requestedTileX || tileY !== requestedTileY || direction !== requestedDirection,
             piece_count: steps.length,
             preset_used: presetUsed,
             closing_tokens: closingTokens,
@@ -883,9 +841,7 @@ export function createCoasterHandlers(state: BridgeState) {
       const defaultPal = pickDefaultPaletteForRide(rideId, rideType);
       await applyRideAppearance(rideId, {
         track_main:
-          typeof params.track_colour_main === "number"
-            ? Math.trunc(params.track_colour_main)
-            : defaultPal.track_main,
+          typeof params.track_colour_main === "number" ? Math.trunc(params.track_colour_main) : defaultPal.track_main,
         track_additional:
           typeof params.track_colour_additional === "number"
             ? Math.trunc(params.track_colour_additional)
@@ -920,8 +876,7 @@ export function createCoasterHandlers(state: BridgeState) {
         const exitSurface = typeof params.surface_object === "number" ? Math.trunc(params.surface_object) : undefined;
         const queueSurface =
           typeof params.queue_surface_object === "number" ? Math.trunc(params.queue_surface_object) : undefined;
-        const railingsObj =
-          typeof params.railings_object === "number" ? Math.trunc(params.railings_object) : undefined;
+        const railingsObj = typeof params.railings_object === "number" ? Math.trunc(params.railings_object) : undefined;
         const targetQueueLen =
           explicitQueueLength ??
           computeRecommendedQueueLength(map.getRide(rideId), {
@@ -1002,15 +957,12 @@ export function createCoasterHandlers(state: BridgeState) {
       }
 
       // Configure block-sectioned multi-train operation, lift speed, dispatch, and on-ride photo price WHILE CLOSED!
-      const hasBlockBrakes = steps.some(
-        (s) => s.track_type === TrackElemType.BlockBrakes || s.track_type === 338
-      );
+      const hasBlockBrakes = steps.some((s) => s.track_type === TrackElemType.BlockBrakes || s.track_type === 338);
       const hasLift = steps.some((s) => s.chain_lift);
       const hasOnRidePhoto = steps.some((s) => s.track_type === TrackElemType.OnRidePhoto);
 
       if (hasOnRidePhoto) {
-        const photoPrice =
-          typeof params.photo_price === "number" ? Math.trunc(params.photo_price) : 25;
+        const photoPrice = typeof params.photo_price === "number" ? Math.trunc(params.photo_price) : 25;
         await executeActionAsync("ridesetprice", {
           ride: rideId,
           price: photoPrice,
@@ -1031,15 +983,15 @@ export function createCoasterHandlers(state: BridgeState) {
       // Smart multi-train / multi-vehicle configuration for coasters AND non-coaster tracked rides!
       const MULTI_VEHICLE_DEFAULTS: Record<number, number> = {
         22: 12, // Go-Karts
-        23: 8,  // Log Flume
-        24: 8,  // River Rapids
-        34: 6,  // Splash Boats
-        11: 8,  // Car Ride
-        93: 8,  // Monster Trucks
-        12: 8,  // Mini Helicopters
-        61: 8,  // Ghost Train
-        8: 8,   // Boat Hire
-        67: 6,  // Mini Golf
+        23: 8, // Log Flume
+        24: 8, // River Rapids
+        34: 6, // Splash Boats
+        11: 8, // Car Ride
+        93: 8, // Monster Trucks
+        12: 8, // Mini Helicopters
+        61: 8, // Ghost Train
+        8: 8, // Boat Hire
+        67: 6, // Mini Golf
       };
 
       const ensureMultiTrains = async (desired: number) => {
@@ -1176,13 +1128,8 @@ export function createCoasterHandlers(state: BridgeState) {
 
       const preOpenRide = map.getRide(rideId);
       if (preOpenRide && hasLift && preOpenRide.maxLiftHillSpeed > 0) {
-        const desiredLift =
-          typeof params.lift_hill_speed === "number" ? Math.trunc(params.lift_hill_speed) : 6;
-        const safeLiftSpeed = clamp(
-          desiredLift,
-          preOpenRide.minLiftHillSpeed,
-          preOpenRide.maxLiftHillSpeed
-        );
+        const desiredLift = typeof params.lift_hill_speed === "number" ? Math.trunc(params.lift_hill_speed) : 6;
+        const safeLiftSpeed = clamp(desiredLift, preOpenRide.minLiftHillSpeed, preOpenRide.maxLiftHillSpeed);
         await executeActionAsync("ridesetsetting", {
           ride: rideId,
           setting: RideSetSettingCode.liftHillSpeed,
@@ -1190,8 +1137,7 @@ export function createCoasterHandlers(state: BridgeState) {
         });
       }
 
-      const desiredStatus =
-        params.status === "closed" || params.status === "testing" ? params.status : "open";
+      const desiredStatus = params.status === "closed" || params.status === "testing" ? params.status : "open";
       const reach = checkRideReachability(rideId);
       let appliedStatus: "closed" | "testing" | "open" = desiredStatus;
       let reachWarning: string | undefined;
@@ -1206,8 +1152,7 @@ export function createCoasterHandlers(state: BridgeState) {
 
       const rideObj = map.getRide(rideId);
       const actualTrains = rideObj ? rideObj.vehicles.length : 1;
-      const relocated =
-        tileX !== requestedTileX || tileY !== requestedTileY || direction !== requestedDirection;
+      const relocated = tileX !== requestedTileX || tileY !== requestedTileY || direction !== requestedDirection;
       state.recordActivity({
         method: "build_coaster",
         summary: `${rideObj?.name ?? `Coaster #${rideId}`} [${presetUsed}] (${steps.length} pcs, ${actualTrains} trains, cost=${totalCost}${relocated ? ", auto-relocated" : ""}${reachWarning ? ", testing: unreachable" : ""})`,
@@ -1355,9 +1300,7 @@ export function createCoasterHandlers(state: BridgeState) {
       }
 
       const entranceStyle =
-        typeof params.entrance_style === "number"
-          ? Math.trunc(params.entrance_style)
-          : getDefaultEntranceStyle();
+        typeof params.entrance_style === "number" ? Math.trunc(params.entrance_style) : getDefaultEntranceStyle();
 
       let lastFailure: Record<string, unknown> | null = null;
       let chosenSpot = candidateSpots[0];
@@ -1858,8 +1801,7 @@ export function createCoasterHandlers(state: BridgeState) {
         const exitSurface = typeof params.surface_object === "number" ? Math.trunc(params.surface_object) : undefined;
         const queueSurface =
           typeof params.queue_surface_object === "number" ? Math.trunc(params.queue_surface_object) : undefined;
-        const railingsObj =
-          typeof params.railings_object === "number" ? Math.trunc(params.railings_object) : undefined;
+        const railingsObj = typeof params.railings_object === "number" ? Math.trunc(params.railings_object) : undefined;
         for (const b of placedEntrances.filter((x) => x.is_exit)) {
           const exConn = await autoConnectBoothPath(b, false, b.z, {
             maxDist: 10,
@@ -1893,8 +1835,7 @@ export function createCoasterHandlers(state: BridgeState) {
         }
       }
 
-      const desiredStatus =
-        params.status === "closed" || params.status === "testing" ? params.status : "open";
+      const desiredStatus = params.status === "closed" || params.status === "testing" ? params.status : "open";
       const reach = checkRideReachability(rideId);
       let appliedStatus: "closed" | "testing" | "open" = desiredStatus;
       let reachWarning: string | undefined;

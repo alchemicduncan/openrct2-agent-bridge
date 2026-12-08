@@ -1,22 +1,18 @@
 import {
+  advanceTrackCursor,
   DirectionDelta,
   FLAT_RIDE_SPECS,
   RIDE_MODE_NAME_BY_ID,
   RIDE_TYPE_CATALOG,
   RideSetSettingCode,
+  type RideSetSettingName,
   RideStatusCode,
+  type RideStatusName,
   TrackElemType,
-  advanceTrackCursor,
   tileToWorld,
   worldToTile,
-  type RideSetSettingName,
-  type RideStatusName,
 } from "../../protocol/constants.js";
-import {
-  computeValidBoothSlots,
-  type PlacedTrackTile,
-  type ValidBoothSlot,
-} from "../../protocol/entrances.js";
+import { computeValidBoothSlots, type PlacedTrackTile, type ValidBoothSlot } from "../../protocol/entrances.js";
 import { JsonRpcErrorCode } from "../../protocol/jsonrpc.js";
 import type { RideDetailsResult, RideStationInfo, RideSummary } from "../../protocol/methods.js";
 import { BridgeRpcError, type BridgeState } from "../config.js";
@@ -41,9 +37,7 @@ import {
 import { checkRideReachability } from "../path-router.js";
 
 function mapStation(st: RideStation, idx: number): RideStationInfo {
-  const start = st.start
-    ? { ...worldToTile(st.start.x, st.start.y), z: st.start.z }
-    : null;
+  const start = st.start ? { ...worldToTile(st.start.x, st.start.y), z: st.start.z } : null;
   const entrance = st.entrance
     ? {
         ...worldToTile(st.entrance.x, st.entrance.y),
@@ -202,7 +196,12 @@ function getValidBoothSlotsForRide(rideId: number, station: number): ValidBoothS
   );
 }
 
-function collectNearbyNormalPaths(centerX: number, centerY: number, rideZ: number, radius: number): Array<{ x: number; y: number }> {
+function collectNearbyNormalPaths(
+  centerX: number,
+  centerY: number,
+  rideZ: number,
+  radius: number
+): Array<{ x: number; y: number }> {
   const paths: Array<{ x: number; y: number }> = [];
   const minX = Math.max(1, centerX - radius);
   const maxX = Math.min(map.size.x - 2, centerX + radius);
@@ -284,8 +283,7 @@ export function createRideHandlers(state: BridgeState) {
         supported_modes: meta
           ? meta.ride_modes.map((id) => ({ id, name: RIDE_MODE_NAME_BY_ID[id] ?? `mode_${id}` }))
           : [],
-        operating_range:
-          meta && meta.operating_max > 0 ? { min: meta.operating_min, max: meta.operating_max } : null,
+        operating_range: meta && meta.operating_max > 0 ? { min: meta.operating_min, max: meta.operating_max } : null,
         depart_flags: ride.departFlags,
         min_waiting_time: ride.minimumWaitingTime,
         max_waiting_time: ride.maximumWaitingTime,
@@ -321,7 +319,8 @@ export function createRideHandlers(state: BridgeState) {
         direction = Math.trunc(params.direction) & 3;
       } else {
         const autoDir = params.auto_face_path !== false ? findAdjacentPathDirectionForStall(tileX, tileY, z) : null;
-        direction = autoDir !== null ? autoDir : (typeof params.direction === "number" ? Math.trunc(params.direction) & 3 : 0);
+        direction =
+          autoDir !== null ? autoDir : typeof params.direction === "number" ? Math.trunc(params.direction) & 3 : 0;
       }
       const spec = FLAT_RIDE_SPECS[rideType];
       const trackType = spec ? spec.track_type : TrackElemType.FlatTrack1x1A;
@@ -690,8 +689,7 @@ export function createRideHandlers(state: BridgeState) {
         const exitSurface = typeof params.surface_object === "number" ? Math.trunc(params.surface_object) : undefined;
         const queueSurface =
           typeof params.queue_surface_object === "number" ? Math.trunc(params.queue_surface_object) : undefined;
-        const railingsObj =
-          typeof params.railings_object === "number" ? Math.trunc(params.railings_object) : undefined;
+        const railingsObj = typeof params.railings_object === "number" ? Math.trunc(params.railings_object) : undefined;
         // Connect exit first (regular footpath matching adjacent zone), then entrance (themed queue line)
         const exitConn = await autoConnectBoothPath(exitSlot, false, z, {
           maxDist: 6,
@@ -719,9 +717,7 @@ export function createRideHandlers(state: BridgeState) {
       const pal = pickDefaultPaletteForRide(rideId, rideType);
       await applyRideAppearance(rideId, {
         track_main:
-          typeof params.track_colour_main === "number"
-            ? Math.trunc(params.track_colour_main)
-            : pal.track_main,
+          typeof params.track_colour_main === "number" ? Math.trunc(params.track_colour_main) : pal.track_main,
         track_additional:
           typeof params.track_colour_additional === "number"
             ? Math.trunc(params.track_colour_additional)
@@ -731,17 +727,10 @@ export function createRideHandlers(state: BridgeState) {
             ? Math.trunc(params.track_colour_supports)
             : pal.track_supports,
         vehicle_body:
-          typeof params.vehicle_colour_body === "number"
-            ? Math.trunc(params.vehicle_colour_body)
-            : pal.vehicle_body,
+          typeof params.vehicle_colour_body === "number" ? Math.trunc(params.vehicle_colour_body) : pal.vehicle_body,
         vehicle_trim:
-          typeof params.vehicle_colour_trim === "number"
-            ? Math.trunc(params.vehicle_colour_trim)
-            : pal.vehicle_trim,
-        entrance_style:
-          typeof params.entrance_style === "number"
-            ? Math.trunc(params.entrance_style)
-            : undefined,
+          typeof params.vehicle_colour_trim === "number" ? Math.trunc(params.vehicle_colour_trim) : pal.vehicle_trim,
+        entrance_style: typeof params.entrance_style === "number" ? Math.trunc(params.entrance_style) : undefined,
       });
 
       if (typeof params.name === "string" && params.name.length > 0) {
@@ -859,9 +848,7 @@ export function createRideHandlers(state: BridgeState) {
       const rideType = Math.trunc(requireNumber(params, "ride_type"));
       const rideObject = Math.trunc(requireNumber(params, "ride_object"));
       const entranceObject =
-        typeof params.entrance_object === "number"
-          ? Math.trunc(params.entrance_object)
-          : getDefaultEntranceStyle();
+        typeof params.entrance_object === "number" ? Math.trunc(params.entrance_object) : getDefaultEntranceStyle();
       const colour1 = typeof params.colour1 === "number" ? Math.trunc(params.colour1) : 0;
       const colour2 = typeof params.colour2 === "number" ? Math.trunc(params.colour2) : 0;
       const inspectionInterval =
@@ -878,7 +865,7 @@ export function createRideHandlers(state: BridgeState) {
       const rideId = typeof res.result?.ride === "number" ? (res.result.ride as number) : undefined;
       state.recordActivity({
         method: "create_tracked_ride",
-        summary: rideId !== undefined ? `Created ride #${rideId}` : res.error_message ?? "failed",
+        summary: rideId !== undefined ? `Created ride #${rideId}` : (res.error_message ?? "failed"),
         ok: res.ok,
       });
       return { ...res, ride_id: rideId };
@@ -898,12 +885,7 @@ export function createRideHandlers(state: BridgeState) {
       const direction = Math.trunc(requireNumber(params, "direction")) & 3;
       const trackType = Math.trunc(requireNumber(params, "track_type"));
       const ride = map.getRide(rideId);
-      const rideType =
-        typeof params.ride_type === "number"
-          ? Math.trunc(params.ride_type)
-          : ride
-            ? ride.type
-            : 0;
+      const rideType = typeof params.ride_type === "number" ? Math.trunc(params.ride_type) : ride ? ride.type : 0;
       const brakeSpeed = typeof params.brake_speed === "number" ? Math.trunc(params.brake_speed) : 0;
       const chainLiftFlag = params.chain_lift === true ? 1 : 0;
 
@@ -930,10 +912,7 @@ export function createRideHandlers(state: BridgeState) {
       let nextCursor: { tile_x: number; tile_y: number; z: number; direction: number } | undefined;
       const seg = context.getTrackSegment(trackType);
       if (seg) {
-        const nextWorld = advanceTrackCursor(
-          { x: world.x, y: world.y, z, direction },
-          seg
-        );
+        const nextWorld = advanceTrackCursor({ x: world.x, y: world.y, z, direction }, seg);
         const nextTile = worldToTile(nextWorld.x, nextWorld.y);
         nextCursor = {
           tile_x: nextTile.tile_x,
@@ -1150,8 +1129,7 @@ export function createRideHandlers(state: BridgeState) {
           typeof params.vehicle_colour_tertiary === "number" ? Math.trunc(params.vehicle_colour_tertiary) : undefined,
         vehicle_colour_scheme:
           typeof params.vehicle_colour_scheme === "number" ? Math.trunc(params.vehicle_colour_scheme) : undefined,
-        entrance_style:
-          typeof params.entrance_style === "number" ? Math.trunc(params.entrance_style) : undefined,
+        entrance_style: typeof params.entrance_style === "number" ? Math.trunc(params.entrance_style) : undefined,
         colour_scheme_index:
           typeof params.colour_scheme_index === "number" ? Math.trunc(params.colour_scheme_index) : 0,
       });
@@ -1210,8 +1188,7 @@ export function createRideHandlers(state: BridgeState) {
             : typeof params.surface_object === "number"
               ? Math.trunc(params.surface_object)
               : undefined,
-        railingsObject:
-          typeof params.railings_object === "number" ? Math.trunc(params.railings_object) : undefined,
+        railingsObject: typeof params.railings_object === "number" ? Math.trunc(params.railings_object) : undefined,
         rideId,
       });
 
@@ -1307,8 +1284,7 @@ export function createRideHandlers(state: BridgeState) {
       const tileX = Math.trunc(requireNumber(params, "tile_x"));
       const tileY = Math.trunc(requireNumber(params, "tile_y"));
       const z = resolveSurfaceZ(tileX, tileY, typeof params.z === "number" ? params.z : undefined);
-      const mazeEntry =
-        typeof params.maze_entry === "number" ? Math.trunc(params.maze_entry) & 0xffff : 0xffff;
+      const mazeEntry = typeof params.maze_entry === "number" ? Math.trunc(params.maze_entry) & 0xffff : 0xffff;
       const world = tileToWorld(tileX, tileY);
       const res = await executeActionAsync("mazeplacetrack", {
         x: world.x,

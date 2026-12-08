@@ -1,11 +1,6 @@
 import * as net from "node:net";
 import { DEFAULT_BRIDGE_HOST, DEFAULT_BRIDGE_PORT } from "../protocol/constants.js";
-import {
-  NdjsonLineParser,
-  serializeFrame,
-  type JsonRpcError,
-  type JsonRpcResponse,
-} from "../protocol/jsonrpc.js";
+import { type JsonRpcError, type JsonRpcResponse, NdjsonLineParser, serializeFrame } from "../protocol/jsonrpc.js";
 
 export interface TcpClientOptions {
   host?: string;
@@ -62,11 +57,7 @@ export class JsonRpcTcpClient {
     this.rejectAllPending(new Error("TCP client closed"));
   }
 
-  async call<R = unknown>(
-    method: string,
-    params: Record<string, unknown> = {},
-    timeoutMs?: number
-  ): Promise<R> {
+  async call<R = unknown>(method: string, params: Record<string, unknown> = {}, timeoutMs?: number): Promise<R> {
     const sock = await this.ensureConnected();
     const id = this.nextId++;
     const effectiveTimeout = timeoutMs ?? this.timeoutMs;
@@ -112,11 +103,7 @@ export class JsonRpcTcpClient {
 
       const onErrorBeforeConnect = (err: Error) => {
         this.connectingPromise = null;
-        reject(
-          new Error(
-            `Failed to connect to OpenRCT2 Agent Bridge at ${this.host}:${this.port}: ${err.message}`
-          )
-        );
+        reject(new Error(`Failed to connect to OpenRCT2 Agent Bridge at ${this.host}:${this.port}: ${err.message}`));
       };
 
       sock.once("error", onErrorBeforeConnect);

@@ -115,17 +115,13 @@ function walkFiles(dir) {
 }
 
 function parseAllRtdStructs(trackElemByName, trackGroupByName, rideModeByName) {
-  const rtdFiles = [
-    ...walkFiles(path.join(rideDir, "rtd")),
-    path.join(rideDir, "RideData.cpp"),
-  ];
+  const rtdFiles = [...walkFiles(path.join(rideDir, "rtd")), path.join(rideDir, "RideData.cpp")];
   const rtds = {};
 
   for (const file of rtdFiles) {
     const src = fs.readFileSync(file, "utf8");
     const structRe = /constexpr\s+RideTypeDescriptor\s+(k[A-Za-z0-9_]+RTD)\s*=\s*\{([\s\S]*?)\n\};/g;
-    let m;
-    while ((m = structRe.exec(src)) !== null) {
+    for (const m of src.matchAll(structRe)) {
       const sym = m[1];
       const body = m[2];
 
@@ -144,8 +140,7 @@ function parseAllRtdStructs(trackElemByName, trackGroupByName, rideModeByName) {
       const rmBlock = body.match(/\.rideModes\s*=\s*\{([\s\S]*?)\}/);
       if (rmBlock) {
         const rmRe = /RideMode::([A-Za-z0-9_]+)/g;
-        let rm;
-        while ((rm = rmRe.exec(rmBlock[1])) !== null) {
+        for (const rm of rmBlock[1].matchAll(rmRe)) {
           const mid = rideModeByName[rm[1]];
           if (mid !== undefined && !rideModes.includes(mid)) rideModes.push(mid);
         }
@@ -154,11 +149,9 @@ function parseAllRtdStructs(trackElemByName, trackGroupByName, rideModeByName) {
       const extractGroups = (field) => {
         const re = new RegExp(`\\.${field}\\s*=\\s*\\{([\\s\\S]*?)\\}`, "g");
         const set = new Set();
-        let gm;
-        while ((gm = re.exec(body)) !== null) {
+        for (const gm of body.matchAll(re)) {
           const itemRe = /TrackGroup::([A-Za-z0-9_]+)/g;
-          let im;
-          while ((im = itemRe.exec(gm[1])) !== null) {
+          for (const im of gm[1].matchAll(itemRe)) {
             const gid = trackGroupByName[im[1]];
             if (gid !== undefined) set.add(gid);
           }
@@ -179,18 +172,18 @@ function parseAllRtdStructs(trackElemByName, trackGroupByName, rideModeByName) {
         symbol: sym,
         name: nameMatch ? nameMatch[1] : camelToSnake(sym.replace(/^k/, "").replace(/RTD$/, "")),
         category: catMatch ? (categoryMap[catMatch[1]] ?? catMatch[1]) : "other",
-        start_track_piece: startMatch && trackElemByName[startMatch[1]] !== undefined
-          ? trackElemByName[startMatch[1]]
-          : 0,
+        start_track_piece:
+          startMatch && trackElemByName[startMatch[1]] !== undefined ? trackElemByName[startMatch[1]] : 0,
         enabled_track_groups: extractGroups("enabledTrackGroups"),
         extra_track_groups: extractGroups("extraTrackGroups"),
         max_height: heightsMatch ? Number.parseInt(heightsMatch[1], 10) : 20,
         min_drop_height: reqDropMatch ? Number.parseInt(reqDropMatch[1], 10) : null,
         min_num_drops: reqNumDropsMatch ? Number.parseInt(reqNumDropsMatch[1], 10) : null,
         ride_modes: rideModes,
-        default_mode: defaultModeMatch && rideModeByName[defaultModeMatch[1]] !== undefined
-          ? rideModeByName[defaultModeMatch[1]]
-          : 0,
+        default_mode:
+          defaultModeMatch && rideModeByName[defaultModeMatch[1]] !== undefined
+            ? rideModeByName[defaultModeMatch[1]]
+            : 0,
         operating_min: opMatch ? Number.parseInt(opMatch[1], 10) : 0,
         operating_max: opMatch ? Number.parseInt(opMatch[2], 10) : 0,
         min_lift_speed: liftMatch ? Number.parseInt(liftMatch[1], 10) : 0,
@@ -298,27 +291,42 @@ export interface RideTypeCatalogMeta {
 export const RIDE_MODES: readonly RideModeMeta[] = ${JSON.stringify(rideModes.byId.filter(Boolean), null, 2)};
 
 export const RIDE_MODE_NAME_BY_ID: Readonly<Record<number, string>> = {
-${rideModes.byId.filter(Boolean).map((rm) => `  ${rm.id}: ${JSON.stringify(rm.name)},`).join("\n")}
+${rideModes.byId
+  .filter(Boolean)
+  .map((rm) => `  ${rm.id}: ${JSON.stringify(rm.name)},`)
+  .join("\n")}
 };
 
 export const TRACK_GROUPS: readonly TrackGroupMeta[] = ${JSON.stringify(trackGroups.byId.filter(Boolean), null, 2)};
 
 export const TRACK_GROUP_ID_BY_NAME: Readonly<Record<string, number>> = {
-${trackGroups.byId.filter(Boolean).map((g) => `  ${JSON.stringify(g.name)}: ${g.id},`).join("\n")}
+${trackGroups.byId
+  .filter(Boolean)
+  .map((g) => `  ${JSON.stringify(g.name)}: ${g.id},`)
+  .join("\n")}
 };
 
 export const TRACK_GROUP_NAME_BY_ID: Readonly<Record<number, string>> = {
-${trackGroups.byId.filter(Boolean).map((g) => `  ${g.id}: ${JSON.stringify(g.name)},`).join("\n")}
+${trackGroups.byId
+  .filter(Boolean)
+  .map((g) => `  ${g.id}: ${JSON.stringify(g.name)},`)
+  .join("\n")}
 };
 
 export const ALL_TRACK_ELEMS: readonly TrackElemMeta[] = ${JSON.stringify(trackElems.byId.filter(Boolean), null, 2)};
 
 export const TRACK_ELEM_ID_BY_TOKEN: Readonly<Record<string, number>> = {
-${trackElems.byId.filter(Boolean).map((e) => `  ${JSON.stringify(e.token)}: ${e.id},`).join("\n")}
+${trackElems.byId
+  .filter(Boolean)
+  .map((e) => `  ${JSON.stringify(e.token)}: ${e.id},`)
+  .join("\n")}
 };
 
 export const TRACK_ELEM_TOKEN_BY_ID: Readonly<Record<number, string>> = {
-${trackElems.byId.filter(Boolean).map((e) => `  ${e.id}: ${JSON.stringify(e.token)},`).join("\n")}
+${trackElems.byId
+  .filter(Boolean)
+  .map((e) => `  ${e.id}: ${JSON.stringify(e.token)},`)
+  .join("\n")}
 };
 
 export const RIDE_TYPE_CATALOG: Readonly<Record<number, RideTypeCatalogMeta>> = ${JSON.stringify(rideTypes, null, 2)};

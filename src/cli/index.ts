@@ -141,11 +141,7 @@ async function main(): Promise<void> {
       case "step": {
         const unit = rest[1] ?? "ticks";
         const count = Number.parseInt(rest[2] ?? "40", 10);
-        output = await client.invoke(
-          "step_simulation",
-          unit === "days" ? { days: count } : { ticks: count },
-          120_000
-        );
+        output = await client.invoke("step_simulation", unit === "days" ? { days: count } : { ticks: count }, 120_000);
         break;
       }
       case "raw":

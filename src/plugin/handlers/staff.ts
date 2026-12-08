@@ -1,22 +1,12 @@
-import {
-  StaffTypeCode,
-  tileToWorld,
-  worldToTile,
-  type StaffTypeName,
-} from "../../protocol/constants.js";
+import { StaffTypeCode, type StaffTypeName, tileToWorld, worldToTile } from "../../protocol/constants.js";
 import { JsonRpcErrorCode } from "../../protocol/jsonrpc.js";
 import type { StaffMemberInfo } from "../../protocol/methods.js";
 import { BridgeRpcError, type BridgeState } from "../config.js";
-import {
-  executeActionAsync,
-  requireNumber,
-  requireString,
-  resolveSurfaceZ,
-} from "../helpers.js";
+import { executeActionAsync, requireNumber, requireString, resolveSurfaceZ } from "../helpers.js";
 
 const DEFAULT_STAFF_ORDERS: Record<StaffTypeName, number> = {
   handyman: 1 | 2 | 4, // sweep + water flowers + empty bins (no mowing by default!)
-  mechanic: 1 | 2,     // inspect + fix rides
+  mechanic: 1 | 2, // inspect + fix rides
   security: 0,
   entertainer: 0,
 };
@@ -73,8 +63,7 @@ export function createStaffHandlers(state: BridgeState) {
         staffOrders: DEFAULT_STAFF_ORDERS[staffTypeName],
       });
 
-      const peepId =
-        typeof res.result?.peep === "number" ? (res.result.peep as number) : undefined;
+      const peepId = typeof res.result?.peep === "number" ? (res.result.peep as number) : undefined;
 
       let tileX: number | undefined;
       let tileY: number | undefined;
@@ -128,7 +117,7 @@ export function createStaffHandlers(state: BridgeState) {
         method: "hire_staff",
         summary: res.ok
           ? `Hired ${staffTypeName} #${peepId ?? "?"}${placeError ? " (auto-pos)" : ""}`
-          : res.error_message ?? "failed",
+          : (res.error_message ?? "failed"),
         ok: res.ok,
         tile_x: tileX,
         tile_y: tileY,

@@ -9,11 +9,11 @@ import { OpenRCT2Client, RpcClientError } from "../src/client/index.js";
 import { createOpenRCT2McpServer } from "../src/mcp/server.js";
 import {
   JsonRpcErrorCode,
-  NdjsonLineParser,
+  type JsonRpcRequest,
   makeErrorResponse,
   makeSuccessResponse,
+  NdjsonLineParser,
   serializeFrame,
-  type JsonRpcRequest,
 } from "../src/protocol/jsonrpc.js";
 
 const PYTHON_IDENT_RE = /^[a-z_][a-z0-9_]*$/;
@@ -46,11 +46,7 @@ async function startMockBridge(
           .catch((err: { code?: number; message?: string }) => {
             sock.write(
               serializeFrame(
-                makeErrorResponse(
-                  req.id,
-                  err.code ?? JsonRpcErrorCode.InternalError,
-                  err.message ?? "mock error"
-                )
+                makeErrorResponse(req.id, err.code ?? JsonRpcErrorCode.InternalError, err.message ?? "mock error")
               )
             );
           });
@@ -106,10 +102,7 @@ describe("OpenRCT2Client and MCP Server integration", () => {
     const client = new OpenRCT2Client({ port: mock.port });
     cleanups.push(() => client.close());
 
-    const [p1, p2] = await Promise.all([
-      client.invoke("ping", {}),
-      client.invokeDynamic("custom_fast", {}),
-    ]);
+    const [p1, p2] = await Promise.all([client.invoke("ping", {}), client.invokeDynamic("custom_fast", {})]);
     expect(p1.api_version).toBe(127);
     expect(p1.bridge.auto_follow_camera).toBe(false);
     expect(p2).toEqual({ echoed: "custom_fast" });

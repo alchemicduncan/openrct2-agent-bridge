@@ -1,5 +1,6 @@
 node_modules/
 dist/
+coverage/
 .openrct2-user-data/
 .env
 .env.*

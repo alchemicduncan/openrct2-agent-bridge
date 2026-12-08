@@ -1,6 +1,6 @@
 import { tileToWorld } from "../../protocol/constants.js";
 import type { CaptureImageResult } from "../../protocol/methods.js";
-import { hasUi, type BridgeState } from "../config.js";
+import { type BridgeState, hasUi } from "../config.js";
 import { clamp, requireNumber } from "../helpers.js";
 
 export function createVisualHandlers(state: BridgeState) {

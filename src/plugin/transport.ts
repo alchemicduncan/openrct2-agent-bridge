@@ -1,17 +1,14 @@
 import {
   JsonRpcErrorCode,
-  NdjsonLineParser,
+  type JsonRpcRequest,
   makeErrorResponse,
   makeSuccessResponse,
+  NdjsonLineParser,
   serializeFrame,
-  type JsonRpcRequest,
 } from "../protocol/jsonrpc.js";
 import { BridgeRpcError, type BridgeState } from "./config.js";
 
-export type RpcHandler = (
-  method: string,
-  params: Record<string, unknown>
-) => Promise<unknown> | unknown;
+export type RpcHandler = (method: string, params: Record<string, unknown>) => Promise<unknown> | unknown;
 
 export class TcpBridgeServer {
   private listener: Listener | null = null;
@@ -83,9 +80,7 @@ export class TcpBridgeServer {
         if (!frame.ok) {
           this.safeWrite(
             conn,
-            serializeFrame(
-              makeErrorResponse(null, JsonRpcErrorCode.ParseError, `JSON parse error: ${frame.error}`)
-            )
+            serializeFrame(makeErrorResponse(null, JsonRpcErrorCode.ParseError, `JSON parse error: ${frame.error}`))
           );
           continue;
         }

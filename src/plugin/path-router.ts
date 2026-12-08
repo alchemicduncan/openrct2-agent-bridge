@@ -39,7 +39,10 @@ export interface RouteFootpathOptions {
   query_only?: boolean;
 }
 
-function getTileSurfaceInfo(tx: number, ty: number): {
+function getTileSurfaceInfo(
+  tx: number,
+  ty: number
+): {
   owned: boolean;
   baseZ: number;
   slope: number;
@@ -116,12 +119,7 @@ function canPlacePathTileAt(
   for (let i = 0; i < tile.numElements; i++) {
     const el = tile.getElement(i);
     if (el.isGhost || el.type === "surface") continue;
-    if (
-      el.type === "footpath" ||
-      el.type === "track" ||
-      el.type === "entrance" ||
-      el.type === "large_scenery"
-    ) {
+    if (el.type === "footpath" || el.type === "track" || el.type === "entrance" || el.type === "large_scenery") {
       if (baseZ < el.clearanceZ && pathClearTop > el.baseZ) {
         return { ok: false, bridgeCost: 0 };
       }
@@ -191,10 +189,11 @@ export function planHeightAwareFootpath(opts: RouteFootpathOptions): {
 
   const maxTiles = Math.max(2, Math.min(80, opts.max_tiles ?? 40));
   const allowBridges = opts.allow_bridges !== false;
-  const connectToNearest = opts.connect_to_nearest_path === true || (opts.end_x === undefined || opts.end_y === undefined);
+  const connectToNearest =
+    opts.connect_to_nearest_path === true || opts.end_x === undefined || opts.end_y === undefined;
 
-  let targetX = opts.end_x !== undefined ? Math.trunc(opts.end_x) : sx;
-  let targetY = opts.end_y !== undefined ? Math.trunc(opts.end_y) : sy;
+  const targetX = opts.end_x !== undefined ? Math.trunc(opts.end_x) : sx;
+  const targetY = opts.end_y !== undefined ? Math.trunc(opts.end_y) : sy;
   let targetZ: number | null = opts.end_z !== undefined ? Math.trunc(opts.end_z) : null;
 
   if (!connectToNearest) {
@@ -271,9 +270,7 @@ export function planHeightAwareFootpath(opts: RouteFootpathOptions): {
   }
 
   const startKey = `${sx},${sy},${sz}`;
-  const open: SearchNode[] = [
-    { x: sx, y: sy, z: sz, g: 0, f: heuristic(sx, sy, sz), steps: 0, key: startKey },
-  ];
+  const open: SearchNode[] = [{ x: sx, y: sy, z: sz, g: 0, f: heuristic(sx, sy, sz), steps: 0, key: startKey }];
   const bestG = new Map<string, number>([[startKey, 0]]);
   const cameFrom = new Map<string, { prevKey: string; step: RoutedPathStep }>();
 
@@ -306,7 +303,13 @@ export function planHeightAwareFootpath(opts: RouteFootpathOptions): {
         const steps = reconstructSteps(cur.key, cameFrom, initialSteps);
         return { ok: true, steps, connected_to: { tile_x: nx, tile_y: ny, z: cur.z } };
       }
-      if (!connectToNearest && nx === targetX && ny === targetY && existingAtCurZ && (targetZ === null || cur.z === targetZ)) {
+      if (
+        !connectToNearest &&
+        nx === targetX &&
+        ny === targetY &&
+        existingAtCurZ &&
+        (targetZ === null || cur.z === targetZ)
+      ) {
         const steps = reconstructSteps(cur.key, cameFrom, initialSteps);
         return { ok: true, steps, connected_to: { tile_x: nx, tile_y: ny, z: cur.z } };
       }
@@ -352,7 +355,12 @@ export function planHeightAwareFootpath(opts: RouteFootpathOptions): {
         // Prevent creating 2x2 double-wide path blobs (classic RCT2 peep pathfinding trap!)
         let doubleWidePenalty = 0;
         if (!opts.is_queue && tr.slopeType === 0) {
-          for (const [ox, oy] of [[-1, -1], [0, -1], [-1, 0], [0, 0]]) {
+          for (const [ox, oy] of [
+            [-1, -1],
+            [0, -1],
+            [-1, 0],
+            [0, 0],
+          ]) {
             const bx = nx + ox;
             const by = ny + oy;
             let count = 0;
@@ -550,7 +558,13 @@ export function findTrappingNoEntryBanners(): TrappingBannerInfo[] {
       for (let i = 0; i < tile.numElements; i++) {
         const el = tile.getElement(i);
         if (!el.isGhost && el.type === "entrance" && el.object === 2) {
-          for (const [dx, dy] of [[0, 0], [-1, 0], [1, 0], [0, -1], [0, 1]]) {
+          for (const [dx, dy] of [
+            [0, 0],
+            [-1, 0],
+            [1, 0],
+            [0, -1],
+            [0, 1],
+          ]) {
             for (const fp of getAllFootpathsOnTile(x + dx, y + dy)) {
               if (Math.abs(fp.baseZ - el.baseZ) <= 16) {
                 entranceKeys.add(`${x + dx},${y + dy},${fp.baseZ}`);
@@ -740,7 +754,13 @@ function collectParkEntranceReachablePaths(): {
   };
 
   for (const ent of entrances) {
-    for (const [dx, dy] of [[0, 0], [-1, 0], [1, 0], [0, -1], [0, 1]]) {
+    for (const [dx, dy] of [
+      [0, 0],
+      [-1, 0],
+      [1, 0],
+      [0, -1],
+      [0, 1],
+    ]) {
       const nx = ent.tx + dx;
       const ny = ent.ty + dy;
       for (const fp of getAllFootpathsOnTile(nx, ny)) {
@@ -840,7 +860,12 @@ export function checkBoatHireReturnLoop(rideId: number): {
   const waterZ = seedEl.baseZ;
 
   // Walk forward along the track from station[0] using exact OpenRCT2 segment geometry
-  let fwdCur = { x: startCoord.tile_x * 32, y: startCoord.tile_y * 32, z: seedEl.baseZ, direction: seedEl.direction & 3 };
+  let fwdCur = {
+    x: startCoord.tile_x * 32,
+    y: startCoord.tile_y * 32,
+    z: seedEl.baseZ,
+    direction: seedEl.direction & 3,
+  };
   let fwdEl: TrackElement | null = seedEl;
   const seenFwd = new Set<string>();
   let launchTile = { tile_x: startCoord.tile_x, tile_y: startCoord.tile_y };
@@ -862,8 +887,10 @@ export function checkBoatHireReturnLoop(rideId: number): {
     }
     const nextTile = worldToTile(fwdCur.x, fwdCur.y);
     const nextEls = trackByTile.get(`${nextTile.tile_x},${nextTile.tile_y}`);
-    const matched = nextEls?.find((e) => Math.abs(e.baseZ - fwdCur.z) <= 16 && (e.direction & 3) === (fwdCur.direction & 3)) ??
-      nextEls?.find((e) => Math.abs(e.baseZ - fwdCur.z) <= 16) ?? null;
+    const matched =
+      nextEls?.find((e) => Math.abs(e.baseZ - fwdCur.z) <= 16 && (e.direction & 3) === (fwdCur.direction & 3)) ??
+      nextEls?.find((e) => Math.abs(e.baseZ - fwdCur.z) <= 16) ??
+      null;
     if (!matched) {
       launchTile = nextTile;
       fwdEl = null;

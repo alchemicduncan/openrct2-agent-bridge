@@ -8,7 +8,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import type { RideCatalogEntry } from "../protocol/methods.js";
-import { parseTd6, slugifyDesignName, type ParsedTrackDesign } from "../protocol/td6.js";
+import { type ParsedTrackDesign, parseTd6, slugifyDesignName } from "../protocol/td6.js";
 
 function defaultOpenRct2UserDataDir(): string {
   if (process.env.OPENRCT2_USER_DATA_PATH) {
@@ -157,10 +157,7 @@ export class PrebuiltTrackRepository {
     return this.orderedDesigns.find((d) => d.name.toLowerCase() === lower);
   }
 
-  matchRideCatalogEntry(
-    design: ParsedTrackDesign,
-    availableRides: RideCatalogEntry[]
-  ): RideCatalogEntry | null {
+  matchRideCatalogEntry(design: ParsedTrackDesign, availableRides: RideCatalogEntry[]): RideCatalogEntry | null {
     const compat = new Set(design.compatible_ride_types);
     const candidates = availableRides.filter(
       (r) => compat.has(r.primary_ride_type) || r.ride_types.some((rt) => compat.has(rt))
@@ -170,9 +167,7 @@ export class PrebuiltTrackRepository {
     // Prefer exact legacy DAT vehicle identifier match (e.g. "WCARS", "BMSD")
     const wantDat = design.vehicle_dat_name.toUpperCase();
     if (wantDat.length > 0) {
-      const exactDat = candidates.find(
-        (r) => (r.legacy_identifier ?? "").trim().toUpperCase() === wantDat
-      );
+      const exactDat = candidates.find((r) => (r.legacy_identifier ?? "").trim().toUpperCase() === wantDat);
       if (exactDat) return exactDat;
     }
 
@@ -210,7 +205,7 @@ export class PrebuiltTrackRepository {
         filters.ride_type !== undefined &&
         effectiveRideType !== filters.ride_type &&
         design.ride_type !== filters.ride_type &&
-        !(ride?.ride_types.includes(filters.ride_type))
+        !ride?.ride_types.includes(filters.ride_type)
       ) {
         continue;
       }
@@ -223,7 +218,7 @@ export class PrebuiltTrackRepository {
         search &&
         !design.name.toLowerCase().includes(search) &&
         !design.design_id.includes(search) &&
-        !(ride?.name.toLowerCase().includes(search))
+        !ride?.name.toLowerCase().includes(search)
       ) {
         continue;
       }

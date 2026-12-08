@@ -1,29 +1,29 @@
 import {
   ALL_TRACK_ELEMS,
-  RIDE_MODES,
   RIDE_MODE_NAME_BY_ID,
+  RIDE_MODES,
   RIDE_TYPE_CATALOG,
-  TRACK_ELEM_ID_BY_TOKEN,
-  TRACK_ELEM_TOKEN_BY_ID,
-  TRACK_GROUPS,
-  TRACK_GROUP_ID_BY_NAME,
-  TRACK_GROUP_NAME_BY_ID,
   type RideModeMeta,
   type RideTypeCatalogMeta,
+  TRACK_ELEM_ID_BY_TOKEN,
+  TRACK_ELEM_TOKEN_BY_ID,
+  TRACK_GROUP_ID_BY_NAME,
+  TRACK_GROUP_NAME_BY_ID,
+  TRACK_GROUPS,
 } from "./openrct2-catalog.generated.js";
 
 export {
   ALL_TRACK_ELEMS,
-  RIDE_MODES,
   RIDE_MODE_NAME_BY_ID,
+  RIDE_MODES,
   RIDE_TYPE_CATALOG,
-  TRACK_ELEM_ID_BY_TOKEN,
-  TRACK_ELEM_TOKEN_BY_ID,
-  TRACK_GROUPS,
-  TRACK_GROUP_ID_BY_NAME,
-  TRACK_GROUP_NAME_BY_ID,
   type RideModeMeta,
   type RideTypeCatalogMeta,
+  TRACK_ELEM_ID_BY_TOKEN,
+  TRACK_ELEM_TOKEN_BY_ID,
+  TRACK_GROUP_ID_BY_NAME,
+  TRACK_GROUP_NAME_BY_ID,
+  TRACK_GROUPS,
 };
 
 /**
@@ -102,49 +102,50 @@ export const TrackElemType = {
   FlatTrack3x3: 266,
 } as const;
 
-export const SYMBOLIC_TRACK_PIECES: Record<string, { track_type: number; chain_lift?: boolean; brake_speed?: number }> = {
-  flat: { track_type: TrackElemType.Flat },
-  station_begin: { track_type: TrackElemType.BeginStation },
-  station_mid: { track_type: TrackElemType.MiddleStation },
-  station_end: { track_type: TrackElemType.EndStation },
-  flat_to_up25: { track_type: TrackElemType.FlatToUp25 },
-  up25: { track_type: TrackElemType.Up25 },
-  up25_to_flat: { track_type: TrackElemType.Up25ToFlat },
-  lift_flat_to_up25: { track_type: TrackElemType.FlatToUp25, chain_lift: true },
-  lift_up25: { track_type: TrackElemType.Up25, chain_lift: true },
-  lift_up25_to_flat: { track_type: TrackElemType.Up25ToFlat, chain_lift: true },
-  up25_to_up60: { track_type: TrackElemType.Up25ToUp60 },
-  up60: { track_type: TrackElemType.Up60 },
-  up60_to_up25: { track_type: TrackElemType.Up60ToUp25 },
-  flat_to_down25: { track_type: TrackElemType.FlatToDown25 },
-  down25: { track_type: TrackElemType.Down25 },
-  down25_to_flat: { track_type: TrackElemType.Down25ToFlat },
-  down25_to_down60: { track_type: TrackElemType.Down25ToDown60 },
-  down60: { track_type: TrackElemType.Down60 },
-  down60_to_down25: { track_type: TrackElemType.Down60ToDown25 },
-  left_turn_1: { track_type: TrackElemType.LeftQuarterTurn1Tile },
-  right_turn_1: { track_type: TrackElemType.RightQuarterTurn1Tile },
-  left_turn_3: { track_type: TrackElemType.LeftQuarterTurn3Tiles },
-  right_turn_3: { track_type: TrackElemType.RightQuarterTurn3Tiles },
-  left_turn_5: { track_type: TrackElemType.LeftQuarterTurn5Tiles },
-  right_turn_5: { track_type: TrackElemType.RightQuarterTurn5Tiles },
-  flat_to_left_bank: { track_type: TrackElemType.FlatToLeftBank },
-  flat_to_right_bank: { track_type: TrackElemType.FlatToRightBank },
-  left_bank_to_flat: { track_type: TrackElemType.LeftBankToFlat },
-  right_bank_to_flat: { track_type: TrackElemType.RightBankToFlat },
-  banked_left_turn_3: { track_type: TrackElemType.LeftBankedQuarterTurn3Tiles },
-  banked_right_turn_3: { track_type: TrackElemType.RightBankedQuarterTurn3Tiles },
-  banked_left_turn_5: { track_type: TrackElemType.BankedLeftQuarterTurn5Tiles },
-  banked_right_turn_5: { track_type: TrackElemType.BankedRightQuarterTurn5Tiles },
-  s_bend_left: { track_type: TrackElemType.SBendLeft },
-  s_bend_right: { track_type: TrackElemType.SBendRight },
-  left_loop: { track_type: TrackElemType.LeftVerticalLoop },
-  right_loop: { track_type: TrackElemType.RightVerticalLoop },
-  brakes: { track_type: TrackElemType.Brakes, brake_speed: 4 },
-  block_brakes: { track_type: TrackElemType.BlockBrakes },
-  booster: { track_type: TrackElemType.Booster, brake_speed: 10 },
-  photo: { track_type: TrackElemType.OnRidePhoto },
-};
+export const SYMBOLIC_TRACK_PIECES: Record<string, { track_type: number; chain_lift?: boolean; brake_speed?: number }> =
+  {
+    flat: { track_type: TrackElemType.Flat },
+    station_begin: { track_type: TrackElemType.BeginStation },
+    station_mid: { track_type: TrackElemType.MiddleStation },
+    station_end: { track_type: TrackElemType.EndStation },
+    flat_to_up25: { track_type: TrackElemType.FlatToUp25 },
+    up25: { track_type: TrackElemType.Up25 },
+    up25_to_flat: { track_type: TrackElemType.Up25ToFlat },
+    lift_flat_to_up25: { track_type: TrackElemType.FlatToUp25, chain_lift: true },
+    lift_up25: { track_type: TrackElemType.Up25, chain_lift: true },
+    lift_up25_to_flat: { track_type: TrackElemType.Up25ToFlat, chain_lift: true },
+    up25_to_up60: { track_type: TrackElemType.Up25ToUp60 },
+    up60: { track_type: TrackElemType.Up60 },
+    up60_to_up25: { track_type: TrackElemType.Up60ToUp25 },
+    flat_to_down25: { track_type: TrackElemType.FlatToDown25 },
+    down25: { track_type: TrackElemType.Down25 },
+    down25_to_flat: { track_type: TrackElemType.Down25ToFlat },
+    down25_to_down60: { track_type: TrackElemType.Down25ToDown60 },
+    down60: { track_type: TrackElemType.Down60 },
+    down60_to_down25: { track_type: TrackElemType.Down60ToDown25 },
+    left_turn_1: { track_type: TrackElemType.LeftQuarterTurn1Tile },
+    right_turn_1: { track_type: TrackElemType.RightQuarterTurn1Tile },
+    left_turn_3: { track_type: TrackElemType.LeftQuarterTurn3Tiles },
+    right_turn_3: { track_type: TrackElemType.RightQuarterTurn3Tiles },
+    left_turn_5: { track_type: TrackElemType.LeftQuarterTurn5Tiles },
+    right_turn_5: { track_type: TrackElemType.RightQuarterTurn5Tiles },
+    flat_to_left_bank: { track_type: TrackElemType.FlatToLeftBank },
+    flat_to_right_bank: { track_type: TrackElemType.FlatToRightBank },
+    left_bank_to_flat: { track_type: TrackElemType.LeftBankToFlat },
+    right_bank_to_flat: { track_type: TrackElemType.RightBankToFlat },
+    banked_left_turn_3: { track_type: TrackElemType.LeftBankedQuarterTurn3Tiles },
+    banked_right_turn_3: { track_type: TrackElemType.RightBankedQuarterTurn3Tiles },
+    banked_left_turn_5: { track_type: TrackElemType.BankedLeftQuarterTurn5Tiles },
+    banked_right_turn_5: { track_type: TrackElemType.BankedRightQuarterTurn5Tiles },
+    s_bend_left: { track_type: TrackElemType.SBendLeft },
+    s_bend_right: { track_type: TrackElemType.SBendRight },
+    left_loop: { track_type: TrackElemType.LeftVerticalLoop },
+    right_loop: { track_type: TrackElemType.RightVerticalLoop },
+    brakes: { track_type: TrackElemType.Brakes, brake_speed: 4 },
+    block_brakes: { track_type: TrackElemType.BlockBrakes },
+    booster: { track_type: TrackElemType.Booster, brake_speed: 10 },
+    photo: { track_type: TrackElemType.OnRidePhoto },
+  };
 
 export const RideType = {
   SpiralSlide: 21,
@@ -249,8 +250,8 @@ export const PathConstructFlag = {
  */
 export const FootpathSurfaceFlag = {
   ShowOnlyInScenarioEditor: 1 << 2, // 4
-  IsQueue: 1 << 3,                  // 8
-  NoSlopeRailings: 1 << 4,          // 16
+  IsQueue: 1 << 3, // 8
+  NoSlopeRailings: 1 << 4, // 16
 } as const;
 
 export const RideAppearanceTypeCode = {
@@ -282,10 +283,24 @@ export const RIDE_COLOUR_PALETTES: ReadonlyArray<{
   { name: "cobalt_sunburst", track_main: 7, track_additional: 2, track_supports: 2, vehicle_body: 19, vehicle_trim: 7 },
   { name: "emerald_lime", track_main: 12, track_additional: 14, track_supports: 0, vehicle_body: 18, vehicle_trim: 12 },
   { name: "violet_magenta", track_main: 4, track_additional: 29, track_supports: 2, vehicle_body: 2, vehicle_trim: 29 },
-  { name: "tangerine_obsidian", track_main: 21, track_additional: 18, track_supports: 0, vehicle_body: 21, vehicle_trim: 2 },
+  {
+    name: "tangerine_obsidian",
+    track_main: 21,
+    track_additional: 18,
+    track_supports: 0,
+    vehicle_body: 21,
+    vehicle_trim: 2,
+  },
   { name: "teal_coral", track_main: 9, track_additional: 2, track_supports: 1, vehicle_body: 27, vehicle_trim: 2 },
   { name: "classic_wood", track_main: 23, track_additional: 2, track_supports: 24, vehicle_body: 26, vehicle_trim: 18 },
-  { name: "royal_blue_silver", track_main: 6, track_additional: 8, track_supports: 1, vehicle_body: 2, vehicle_trim: 6 },
+  {
+    name: "royal_blue_silver",
+    track_main: 6,
+    track_additional: 8,
+    track_supports: 1,
+    vehicle_body: 2,
+    vehicle_trim: 6,
+  },
 ];
 
 export function rideSupportsTrackGroup(rideType: number, groupName: string): boolean {
@@ -317,7 +332,8 @@ export function getRideSpecialElements(rideType: number): string[] {
   if (has("dive_loop")) features.push("dive_loop");
   if (has("twist") || has("inline_twist_uninverted") || has("inline_twist_inverted")) features.push("inline_twist");
   if (has("heartline_roll")) features.push("heartline_roll");
-  if (has("helix_up_banked_half") || has("helix_down_banked_half") || has("helix_up_banked_quarter")) features.push("banked_helix");
+  if (has("helix_up_banked_half") || has("helix_down_banked_half") || has("helix_up_banked_quarter"))
+    features.push("banked_helix");
   if (has("flat_roll_banking")) features.push("banked_turns");
   if (has("slope_curve") || has("slope_curve_banked")) features.push("sloped_turns");
   if (has("s_bend")) features.push("s_bend");
@@ -396,8 +412,8 @@ export type MarketingCampaignName = keyof typeof MarketingCampaignCode;
 
 export const DirectionDelta: Record<number, { dx: number; dy: number }> = {
   0: { dx: -1, dy: 0 }, // West (-X)
-  1: { dx: 0, dy: 1 },  // South (+Y)
-  2: { dx: 1, dy: 0 },  // East (+X)
+  1: { dx: 0, dy: 1 }, // South (+Y)
+  2: { dx: 1, dy: 0 }, // East (+X)
   3: { dx: 0, dy: -1 }, // North (-Y)
 };
 
@@ -437,10 +453,7 @@ export interface TrackSegmentGeometry {
  * Exact next-track-piece cursor calculation matching `TrackDesign.cpp` lines 1720-1733
  * (including diagonal track segments where `endDirection & 4` is set).
  */
-export function advanceTrackCursor(
-  cursor: TrackCursorWorld,
-  seg: TrackSegmentGeometry
-): TrackCursorWorld {
+export function advanceTrackCursor(cursor: TrackCursorWorld, seg: TrackSegmentGeometry): TrackCursorWorld {
   const rot = rotateCoordsXY(seg.endX, seg.endY, cursor.direction & 3);
   let nextDir = (cursor.direction + seg.endDirection - seg.beginDirection) & 3;
   let nextX = cursor.x + rot.x;

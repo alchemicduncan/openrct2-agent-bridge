@@ -11,8 +11,15 @@
     "build:plugin": "node scripts/build-plugin.mjs",
     "build:host": "tsc -p tsconfig.json",
     "typecheck:plugin": "tsc -p tsconfig.plugin.json --noEmit",
+    "typecheck:host": "tsc -p tsconfig.json --noEmit",
+    "typecheck": "npm run typecheck:plugin && npm run typecheck:host",
+    "lint": "biome check src tests scripts",
+    "lint:fix": "biome check --write src tests scripts",
+    "format": "biome format --write src tests scripts",
+    "format:check": "biome format src tests scripts",
     "build": "npm run typecheck:plugin && npm run build:plugin && npm run build:host",
     "test": "vitest run --exclude tests/e2e-openrct2.test.ts",
+    "test:cov": "vitest run --coverage --exclude tests/e2e-openrct2.test.ts",
     "test:e2e": "vitest run tests/e2e-openrct2.test.ts",
     "cli": "tsx src/cli/index.ts",
     "mcp": "node dist/mcp/index.js"
@@ -22,8 +29,11 @@
     "zod": "^3.24.2"
   },
   "devDependencies": {
+    "@biomejs/biome": "^2.6.10",
     "@types/node": "^22.15.0",
+    "@vitest/coverage-v8": "^3.2.7",
     "esbuild": "^0.25.4",
+    "fast-check": "^4.11.0",
     "tsx": "^4.19.4",
     "typescript": "^5.8.3",
     "vitest": "^3.1.3"

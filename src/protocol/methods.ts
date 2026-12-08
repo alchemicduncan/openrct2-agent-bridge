@@ -727,7 +727,13 @@ export interface BridgeMethodMap {
       auto_connected_entrance?: boolean;
       auto_connected_exit?: boolean;
       queue_tiles_placed?: number;
-      valid_slots?: Array<{ tile_x: number; tile_y: number; direction: number; path_tile_x: number; path_tile_y: number }>;
+      valid_slots?: Array<{
+        tile_x: number;
+        tile_y: number;
+        direction: number;
+        path_tile_x: number;
+        path_tile_y: number;
+      }>;
     };
   };
   create_tracked_ride: {
@@ -782,7 +788,13 @@ export interface BridgeMethodMap {
       direction?: number;
       path_tile_x?: number;
       path_tile_y?: number;
-      valid_slots?: Array<{ tile_x: number; tile_y: number; direction: number; path_tile_x: number; path_tile_y: number }>;
+      valid_slots?: Array<{
+        tile_x: number;
+        tile_y: number;
+        direction: number;
+        path_tile_x: number;
+        path_tile_y: number;
+      }>;
     };
   };
   set_ride_status: {

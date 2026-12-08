@@ -1,12 +1,6 @@
 import { PathConstructFlag, tileToWorld } from "../../protocol/constants.js";
 import type { BridgeState } from "../config.js";
-import {
-  executeActionAsync,
-  getSurfaceElement,
-  queryActionAsync,
-  requireNumber,
-  resolveSurfaceZ,
-} from "../helpers.js";
+import { executeActionAsync, getSurfaceElement, queryActionAsync, requireNumber, resolveSurfaceZ } from "../helpers.js";
 import { resolvePathStyleAt } from "../path-connect.js";
 import { auditParkHygiene, executeHeightAwareFootpath, findTrappingNoEntryBanners } from "../path-router.js";
 
@@ -33,7 +27,7 @@ export function createPathHandlers(state: BridgeState) {
 
       const hasSlope = typeof params.slope_direction === "number";
       const slopeType = hasSlope ? 1 : 0;
-      const slopeDirection = hasSlope ? (Math.trunc(params.slope_direction as number) & 3) : 0;
+      const slopeDirection = hasSlope ? Math.trunc(params.slope_direction as number) & 3 : 0;
       const constructFlags = isQueue ? PathConstructFlag.IsQueue : 0;
 
       const world = tileToWorld(tileX, tileY);
@@ -74,8 +68,7 @@ export function createPathHandlers(state: BridgeState) {
       const endY = Math.trunc(requireNumber(params, "end_tile_y"));
       const isQueue = params.is_queue === true;
       const heightAware = params.height_aware !== false;
-      const explicitSurface =
-        typeof params.surface_object === "number" ? Math.trunc(params.surface_object) : undefined;
+      const explicitSurface = typeof params.surface_object === "number" ? Math.trunc(params.surface_object) : undefined;
       const explicitRailings =
         typeof params.railings_object === "number" ? Math.trunc(params.railings_object) : undefined;
 
@@ -256,8 +249,7 @@ export function createPathHandlers(state: BridgeState) {
         primaryColour,
       });
 
-      let bannerId =
-        typeof res.result?.bannerIndex === "number" ? (res.result.bannerIndex as number) : undefined;
+      let bannerId = typeof res.result?.bannerIndex === "number" ? (res.result.bannerIndex as number) : undefined;
       if (res.ok && bannerId !== undefined) {
         if (typeof params.text === "string" && params.text.trim().length > 0) {
           await executeActionAsync("bannersetname", { id: bannerId, name: params.text.trim() });
@@ -396,7 +388,7 @@ export function createPathHandlers(state: BridgeState) {
           method: "connect_footpath",
           summary: res.ok
             ? `Connected ${res.placed_count} tiles (cost=${res.cost})`
-            : res.error_message ?? "route failed",
+            : (res.error_message ?? "route failed"),
           ok: res.ok,
           tile_x: startX,
           tile_y: startY,

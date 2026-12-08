@@ -7,34 +7,30 @@ import {
 } from "../src/protocol/coasters.js";
 import {
   ALL_TRACK_ELEMS,
-  FLAT_RIDE_SPECS,
-  RIDE_MODES,
-  RIDE_MODE_NAME_BY_ID,
-  RIDE_TYPE_CATALOG,
-  RideType,
-  TRACK_GROUPS,
-  TrackElemType,
   advanceTrackCursor,
+  FLAT_RIDE_SPECS,
   getRideSpecialElements,
   heightToZ,
+  RIDE_MODE_NAME_BY_ID,
+  RIDE_MODES,
+  RIDE_TYPE_CATALOG,
+  RideType,
   rotateCoordsXY,
+  TRACK_GROUPS,
+  TrackElemType,
+  type TrackSegmentGeometry,
   tileToWorld,
   worldToTile,
-  type TrackSegmentGeometry,
 } from "../src/protocol/constants.js";
 import { computeValidBoothSlots, type PlacedTrackTile } from "../src/protocol/entrances.js";
 import {
-  decodeSawyerRleTrack,
-  getCompatibleRideTypesForTd6,
-  parseTd6,
-} from "../src/protocol/td6.js";
-import {
   JsonRpcErrorCode,
-  NdjsonLineParser,
   makeErrorResponse,
   makeSuccessResponse,
+  NdjsonLineParser,
   serializeFrame,
 } from "../src/protocol/jsonrpc.js";
+import { decodeSawyerRleTrack, getCompatibleRideTypesForTd6, parseTd6 } from "../src/protocol/td6.js";
 
 describe("NdjsonLineParser", () => {
   it("handles split chunks across arbitrary boundaries", () => {
@@ -68,7 +64,7 @@ describe("NdjsonLineParser", () => {
 
   it("reports parse errors without breaking subsequent frames", () => {
     const parser = new NdjsonLineParser();
-    const frames = parser.push("{not valid json\n{\"ok\":true}\n");
+    const frames = parser.push('{not valid json\n{"ok":true}\n');
     expect(frames).toHaveLength(2);
     expect(frames[0].ok).toBe(false);
     expect(frames[1]).toEqual({ ok: true, value: { ok: true } });
@@ -134,10 +130,38 @@ describe("Symbolic coaster expansion and 3D loop closure", () => {
     [TrackElemType.LeftBankToFlat]: { endX: 0, endY: 0, beginZ: 0, endZ: 0, beginDirection: 0, endDirection: 0 },
     [TrackElemType.RightBankToFlat]: { endX: 0, endY: 0, beginZ: 0, endZ: 0, beginDirection: 0, endDirection: 0 },
     // 3-tile quarter turns (radius 2 tiles in each axis)
-    [TrackElemType.RightQuarterTurn3Tiles]: { endX: -32, endY: -32, beginZ: 0, endZ: 0, beginDirection: 0, endDirection: 3 },
-    [TrackElemType.LeftQuarterTurn3Tiles]: { endX: -32, endY: 32, beginZ: 0, endZ: 0, beginDirection: 0, endDirection: 1 },
-    [TrackElemType.RightBankedQuarterTurn3Tiles]: { endX: -32, endY: -32, beginZ: 0, endZ: 0, beginDirection: 0, endDirection: 3 },
-    [TrackElemType.LeftBankedQuarterTurn3Tiles]: { endX: -32, endY: 32, beginZ: 0, endZ: 0, beginDirection: 0, endDirection: 1 },
+    [TrackElemType.RightQuarterTurn3Tiles]: {
+      endX: -32,
+      endY: -32,
+      beginZ: 0,
+      endZ: 0,
+      beginDirection: 0,
+      endDirection: 3,
+    },
+    [TrackElemType.LeftQuarterTurn3Tiles]: {
+      endX: -32,
+      endY: 32,
+      beginZ: 0,
+      endZ: 0,
+      beginDirection: 0,
+      endDirection: 1,
+    },
+    [TrackElemType.RightBankedQuarterTurn3Tiles]: {
+      endX: -32,
+      endY: -32,
+      beginZ: 0,
+      endZ: 0,
+      beginDirection: 0,
+      endDirection: 3,
+    },
+    [TrackElemType.LeftBankedQuarterTurn3Tiles]: {
+      endX: -32,
+      endY: 32,
+      beginZ: 0,
+      endZ: 0,
+      beginDirection: 0,
+      endDirection: 1,
+    },
   };
 
   it("rotates offsets identically to OpenRCT2 CoordsXY::rotate", () => {
@@ -146,10 +170,7 @@ describe("Symbolic coaster expansion and 3D loop closure", () => {
     expect(rotateCoordsXY(32, 64, 2)).toEqual({ x: -32, y: -64 });
     expect(rotateCoordsXY(32, 64, 3)).toEqual({ x: -64, y: 32 });
 
-    const next = advanceTrackCursor(
-      { x: 320, y: 320, z: 112, direction: 0 },
-      MOCK_SEGMENTS[TrackElemType.Flat]
-    );
+    const next = advanceTrackCursor({ x: 320, y: 320, z: 112, direction: 0 }, MOCK_SEGMENTS[TrackElemType.Flat]);
     expect(next).toEqual({ x: 288, y: 320, z: 112, direction: 0 });
   });
 
@@ -343,8 +364,22 @@ describe("Full OpenRCT2 catalog, special coaster elements, and 3D auto-closer", 
       [TrackElemType.FlatToDown25]: { endX: 0, endY: 0, beginZ: 8, endZ: 0, beginDirection: 0, endDirection: 0 },
       [TrackElemType.Down25]: { endX: 0, endY: 0, beginZ: 16, endZ: 0, beginDirection: 0, endDirection: 0 },
       [TrackElemType.Down25ToFlat]: { endX: 0, endY: 0, beginZ: 8, endZ: 0, beginDirection: 0, endDirection: 0 },
-      [TrackElemType.RightQuarterTurn3Tiles]: { endX: -32, endY: -32, beginZ: 0, endZ: 0, beginDirection: 0, endDirection: 3 },
-      [TrackElemType.LeftQuarterTurn3Tiles]: { endX: -32, endY: 32, beginZ: 0, endZ: 0, beginDirection: 0, endDirection: 1 },
+      [TrackElemType.RightQuarterTurn3Tiles]: {
+        endX: -32,
+        endY: -32,
+        beginZ: 0,
+        endZ: 0,
+        beginDirection: 0,
+        endDirection: 3,
+      },
+      [TrackElemType.LeftQuarterTurn3Tiles]: {
+        endX: -32,
+        endY: 32,
+        beginZ: 0,
+        endZ: 0,
+        beginDirection: 0,
+        endDirection: 1,
+      },
       [TrackElemType.SBendRight]: { endX: -64, endY: 32, beginZ: 0, endZ: 0, beginDirection: 0, endDirection: 0 },
     };
     const partial = expandSymbolicPieces([
@@ -455,9 +490,7 @@ describe("TD6 pre-built track design parser and RideMode catalog", () => {
     expect(parsed.track_elements).toHaveLength(2);
     expect(parsed.track_elements[0].colour_scheme).toBe(1);
     expect(parsed.track_elements[1].chain_lift).toBe(true);
-    expect(parsed.entrances).toEqual([
-      { tile_x: 1, tile_y: -1, z_steps: 0, direction: 1, is_exit: false },
-    ]);
+    expect(parsed.entrances).toEqual([{ tile_x: 1, tile_y: -1, z_steps: 0, direction: 1, is_exit: false }]);
     expect(getCompatibleRideTypesForTd6(19)).toEqual([19, 91]);
   });
 

@@ -183,11 +183,7 @@ function mapTd6TrackType(rawType: number, rideType: number): number {
   return rawType;
 }
 
-function decodeTrackFlags(
-  trackType: number,
-  flags: number,
-  version: "td6" | "td7"
-): Td6TrackPiece {
+function decodeTrackFlags(trackType: number, flags: number, version: "td6" | "td7"): Td6TrackPiece {
   const colourScheme = (flags >> 4) & 0x03;
   const inverted = (flags & 0x40) !== 0;
   const chainLift = (flags & 0x80) !== 0;
@@ -200,10 +196,7 @@ function decodeTrackFlags(
     stationIndex = flags & 0x03;
   } else {
     const low = flags & 0x0f;
-    if (
-      trackTypeHasSpeedSetting(trackType) &&
-      (trackType !== TrackElemType.BlockBrakes || version === "td7")
-    ) {
+    if (trackTypeHasSpeedSetting(trackType) && (trackType !== TrackElemType.BlockBrakes || version === "td7")) {
       brakeSpeed = low << 1;
     } else if (trackType === TrackElemType.BlockBrakes) {
       brakeSpeed = DEFAULT_BLOCK_BRAKE_SPEED;
@@ -236,11 +229,7 @@ function readAsciiTrimmed(data: Uint8Array, offset: number, length: number): str
   return s.trim();
 }
 
-export function parseTd6(
-  rawCompressed: Uint8Array,
-  name: string,
-  filePath?: string
-): ParsedTrackDesign {
+export function parseTd6(rawCompressed: Uint8Array, name: string, filePath?: string): ParsedTrackDesign {
   const data = decodeSawyerRleTrack(rawCompressed);
   if (data.length < TD6_HEADER_SIZE + 1) {
     throw new Error(`Decoded TD6 payload too small (${data.length} bytes)`);

@@ -155,12 +155,7 @@ function findAdjacentPurchasableRect(
     for (let tx = 1; tx < sizeX - 1; tx++) {
       const idx = ty * sizeX + tx;
       if (!forSaleGrid[idx]) continue;
-      if (
-        ownedGrid[idx - 1] ||
-        ownedGrid[idx + 1] ||
-        ownedGrid[idx - sizeX] ||
-        ownedGrid[idx + sizeX]
-      ) {
+      if (ownedGrid[idx - 1] || ownedGrid[idx + 1] || ownedGrid[idx - sizeX] || ownedGrid[idx + sizeX]) {
         seedX = tx;
         seedY = ty;
         break;
@@ -372,11 +367,7 @@ export function createMapHandlers(state: BridgeState) {
       const nearX = typeof params.near_tile_x === "number" ? Math.trunc(params.near_tile_x) : null;
       const nearY = typeof params.near_tile_y === "number" ? Math.trunc(params.near_tile_y) : null;
       const defaultBuffer = width >= 2 && height >= 2 ? 1 : 0;
-      const buffer = clamp(
-        typeof params.buffer === "number" ? Math.trunc(params.buffer) : defaultBuffer,
-        0,
-        4
-      );
+      const buffer = clamp(typeof params.buffer === "number" ? Math.trunc(params.buffer) : defaultBuffer, 0, 4);
 
       const sizeX = map.size.x;
       const sizeY = map.size.y;

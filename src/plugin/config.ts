@@ -59,7 +59,10 @@ export class BridgeState {
     const storedRaw = context.sharedStorage.get<boolean>(STORAGE_KEYS.allowRawActions, true);
 
     this.config = {
-      port: typeof storedPort === "number" && storedPort > 0 && storedPort <= 65535 ? Math.trunc(storedPort) : DEFAULT_BRIDGE_PORT,
+      port:
+        typeof storedPort === "number" && storedPort > 0 && storedPort <= 65535
+          ? Math.trunc(storedPort)
+          : DEFAULT_BRIDGE_PORT,
       mode: isValidMode(storedMode) ? storedMode : defaultMode,
       auto_follow_camera: Boolean(storedFollow),
       allow_time_control: Boolean(storedTime),

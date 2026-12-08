@@ -4,8 +4,8 @@ import * as path from "node:path";
 import type { BridgeMethodMap, BridgeMethodName, CaptureImageResult } from "../protocol/methods.js";
 import { JsonRpcTcpClient, RpcClientError, type TcpClientOptions } from "./tcp-client.js";
 
-export { JsonRpcTcpClient, RpcClientError };
 export type { TcpClientOptions };
+export { JsonRpcTcpClient, RpcClientError };
 
 export interface OpenRCT2ClientOptions extends TcpClientOptions {
   userDataPath?: string;
@@ -48,18 +48,10 @@ export class OpenRCT2Client {
     params: BridgeMethodMap[M]["params"] = {} as BridgeMethodMap[M]["params"],
     timeoutMs?: number
   ): Promise<BridgeMethodMap[M]["result"]> {
-    return this.rpc.call<BridgeMethodMap[M]["result"]>(
-      method,
-      params as Record<string, unknown>,
-      timeoutMs
-    );
+    return this.rpc.call<BridgeMethodMap[M]["result"]>(method, params as Record<string, unknown>, timeoutMs);
   }
 
-  async invokeDynamic(
-    method: string,
-    params: Record<string, unknown> = {},
-    timeoutMs?: number
-  ): Promise<unknown> {
+  async invokeDynamic(method: string, params: Record<string, unknown> = {}, timeoutMs?: number): Promise<unknown> {
     return this.rpc.call(method, params, timeoutMs);
   }
 

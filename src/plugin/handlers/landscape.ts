@@ -44,9 +44,7 @@ export function createLandscapeHandlers(state: BridgeState) {
         requireNumber(params, "y2")
       );
       const selectionType =
-        typeof params.selection_type === "number"
-          ? clamp(Math.trunc(params.selection_type), 0, 4)
-          : MAP_SELECT_FULL;
+        typeof params.selection_type === "number" ? clamp(Math.trunc(params.selection_type), 0, 4) : MAP_SELECT_FULL;
 
       const res = await executeActionAsync("landraise", {
         x: r.center.x,
@@ -76,9 +74,7 @@ export function createLandscapeHandlers(state: BridgeState) {
         requireNumber(params, "y2")
       );
       const selectionType =
-        typeof params.selection_type === "number"
-          ? clamp(Math.trunc(params.selection_type), 0, 4)
-          : MAP_SELECT_FULL;
+        typeof params.selection_type === "number" ? clamp(Math.trunc(params.selection_type), 0, 4) : MAP_SELECT_FULL;
 
       const res = await executeActionAsync("landlower", {
         x: r.center.x,
@@ -109,9 +105,7 @@ export function createLandscapeHandlers(state: BridgeState) {
       );
       const isLowering = params.is_lowering === true;
       const selectionType =
-        typeof params.selection_type === "number"
-          ? clamp(Math.trunc(params.selection_type), 0, 4)
-          : MAP_SELECT_FULL;
+        typeof params.selection_type === "number" ? clamp(Math.trunc(params.selection_type), 0, 4) : MAP_SELECT_FULL;
 
       const res = await executeActionAsync("landsmooth", {
         x: r.center.x,
@@ -240,10 +234,8 @@ export function createLandscapeHandlers(state: BridgeState) {
         requireNumber(params, "x2"),
         requireNumber(params, "y2")
       );
-      const surfaceStyle =
-        typeof params.surface_style === "number" ? Math.trunc(params.surface_style) : 0xffff;
-      const edgeStyle =
-        typeof params.edge_style === "number" ? Math.trunc(params.edge_style) : 0xffff;
+      const surfaceStyle = typeof params.surface_style === "number" ? Math.trunc(params.surface_style) : 0xffff;
+      const edgeStyle = typeof params.edge_style === "number" ? Math.trunc(params.edge_style) : 0xffff;
 
       const res = await executeActionAsync("surfacesetstyle", {
         x1: r.w1.x,

@@ -41,42 +41,26 @@ export function normalizeActionResult(res: GameActionResult): ActionOutcome {
   return outcome;
 }
 
-export function queryActionAsync(
-  action: string,
-  args: Record<string, unknown>
-): Promise<ActionOutcome> {
+export function queryActionAsync(action: string, args: Record<string, unknown>): Promise<ActionOutcome> {
   return new Promise((resolve, reject) => {
     try {
       context.queryAction(action, args, (res) => {
         resolve(normalizeActionResult(res));
       });
     } catch (err) {
-      reject(
-        new BridgeRpcError(
-          JsonRpcErrorCode.InvalidParams,
-          err instanceof Error ? err.message : String(err)
-        )
-      );
+      reject(new BridgeRpcError(JsonRpcErrorCode.InvalidParams, err instanceof Error ? err.message : String(err)));
     }
   });
 }
 
-export function executeActionAsync(
-  action: string,
-  args: Record<string, unknown>
-): Promise<ActionOutcome> {
+export function executeActionAsync(action: string, args: Record<string, unknown>): Promise<ActionOutcome> {
   return new Promise((resolve, reject) => {
     try {
       context.executeAction(action, args, (res) => {
         resolve(normalizeActionResult(res));
       });
     } catch (err) {
-      reject(
-        new BridgeRpcError(
-          JsonRpcErrorCode.InvalidParams,
-          err instanceof Error ? err.message : String(err)
-        )
-      );
+      reject(new BridgeRpcError(JsonRpcErrorCode.InvalidParams, err instanceof Error ? err.message : String(err)));
     }
   });
 }
