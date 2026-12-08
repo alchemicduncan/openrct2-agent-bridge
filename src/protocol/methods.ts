@@ -179,6 +179,22 @@ export interface ResearchResult {
   uninvented_items: ResearchItemInfo[];
 }
 
+export interface PurchasableLandSummary {
+  min_x: number;
+  min_y: number;
+  max_x: number;
+  max_y: number;
+  tile_count: number;
+  adjacent_sample_rect?: {
+    x1: number;
+    y1: number;
+    x2: number;
+    y2: number;
+    tiles: number;
+    estimated_cost: number;
+  } | null;
+}
+
 export interface MapOverviewResult {
   width: number;
   height: number;
@@ -190,6 +206,10 @@ export interface MapOverviewResult {
     max_y: number;
     owned_tile_count: number;
   } | null;
+  land_price?: number;
+  construction_rights_price?: number;
+  land_for_sale?: PurchasableLandSummary | null;
+  construction_rights_for_sale?: PurchasableLandSummary | null;
   num_rides: number;
   num_guests: number;
   num_staff: number;
@@ -204,6 +224,8 @@ export interface CompactTileInfo {
   water_height: number;
   owned: boolean;
   construction_rights: boolean;
+  land_for_sale?: boolean;
+  construction_rights_for_sale?: boolean;
   has_path: boolean;
   has_queue: boolean;
   has_ride: boolean;
@@ -1253,6 +1275,57 @@ export interface BridgeMethodMap {
       props_placed?: number;
       total_cost?: number;
       bounds?: { min_x: number; min_y: number; max_x: number; max_y: number };
+      error_message?: string;
+    };
+  };
+  build_food_court: {
+    params: {
+      tile_x?: number;
+      tile_y?: number;
+      scenery_group?: string;
+      primary_colour?: number;
+      secondary_colour?: number;
+      add_roofs?: boolean;
+      budget?: number;
+    };
+    result: {
+      ok: boolean;
+      bounds?: { min_x: number; min_y: number; max_x: number; max_y: number };
+      center?: { tile_x: number; tile_y: number; z: number };
+      detected_biome?: string;
+      connected_to_network?: boolean;
+      stalls_built?: Array<{ ride_id: number; name: string; tile_x: number; tile_y: number }>;
+      paths_placed?: number;
+      furniture_placed?: number;
+      walls_placed?: number;
+      roofs_placed?: number;
+      scenery_placed?: number;
+      total_cost?: number;
+      error_message?: string;
+    };
+  };
+  build_garden_plaza: {
+    params: {
+      tile_x?: number;
+      tile_y?: number;
+      size?: 5 | 7;
+      scenery_group?: string;
+      primary_colour?: number;
+      secondary_colour?: number;
+      budget?: number;
+    };
+    result: {
+      ok: boolean;
+      size?: number;
+      bounds?: { min_x: number; min_y: number; max_x: number; max_y: number };
+      center?: { tile_x: number; tile_y: number; z: number };
+      detected_biome?: string;
+      connected_to_network?: boolean;
+      paths_placed?: number;
+      furniture_placed?: number;
+      walls_placed?: number;
+      scenery_placed?: number;
+      total_cost?: number;
       error_message?: string;
     };
   };

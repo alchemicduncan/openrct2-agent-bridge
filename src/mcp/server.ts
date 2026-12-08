@@ -1158,6 +1158,36 @@ export function createOpenRCT2McpServer(clientOrOptions?: OpenRCT2Client | OpenR
   );
 
   server.tool(
+    "build_food_court",
+    "Build a complete themed 5x5 Food Court in ONE call: hollow 3x3 single-tile courtyard ring auto-connected to the main park walkway (zero double-wide 2x2 blobs!), centerpiece fountain/statue, up to 3-4 complementary researched stalls (Food, Drink, Restroom, Info/Souvenir) facing inward with pavilion walls & roof awnings, alternating benches/bins/lamps, and biome-matched corner trees & fencing. Omit tile_x/tile_y to auto-pick the best flat spot near paths!",
+    {
+      tile_x: z.number().int().optional().describe("Optional top-left tile X of 5x5 area (omit to auto-find best clear flat spot near paths)"),
+      tile_y: z.number().int().optional().describe("Optional top-left tile Y of 5x5 area"),
+      scenery_group: z.string().optional().describe("Optional scenery theme substring (e.g. 'egypt', 'medieval', 'pirate', 'roman', 'mine')"),
+      primary_colour: z.number().int().min(0).max(31).optional().describe("Primary pavilion color 0..31"),
+      secondary_colour: z.number().int().min(0).max(31).optional().describe("Secondary pavilion color 0..31"),
+      add_roofs: z.boolean().optional().describe("Cap food-court stalls with matching roof awnings (default true)"),
+      budget: z.number().int().min(1000).max(100000).optional().describe("Max budget in tenths of currency"),
+    },
+    async (args) => callBridge("build_food_court", args)
+  );
+
+  server.tool(
+    "build_garden_plaza",
+    "Build a complete landscaped Formal Garden or Oasis Plaza (5x5 or 7x7) in ONE call: single-tile hollow loop walkway auto-connected to the park path network, hedged/walled perimeter with open doorway, centerpiece fountain/statue, symmetrical flower beds & biome-matched corner trees, plus benches, litter bins, and lamps for tired guests & Most Beautiful Park awards. Omit tile_x/tile_y to auto-pick the best flat spot near paths!",
+    {
+      tile_x: z.number().int().optional().describe("Optional top-left tile X (omit to auto-find best clear flat spot near paths)"),
+      tile_y: z.number().int().optional().describe("Optional top-left tile Y"),
+      size: z.union([z.literal(5), z.literal(7)]).optional().describe("Garden footprint: 5 (5x5, default) or 7 (7x7 grand garden)"),
+      scenery_group: z.string().optional().describe("Optional scenery theme substring"),
+      primary_colour: z.number().int().min(0).max(31).optional().describe("Primary hedge/wall color 0..31"),
+      secondary_colour: z.number().int().min(0).max(31).optional().describe("Secondary color 0..31"),
+      budget: z.number().int().min(500).max(100000).optional().describe("Max budget in tenths of currency"),
+    },
+    async (args) => callBridge("build_garden_plaza", args)
+  );
+
+  server.tool(
     "remove_small_scenery",
     "Surgically remove a single small scenery item (tree, flower, prop) at a tile without clearing surrounding scenery.",
     {

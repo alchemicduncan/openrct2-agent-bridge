@@ -26,6 +26,8 @@ function serializeElement(el: TileElement): Record<string, unknown> {
     base.water_height = el.waterHeight;
     base.has_ownership = el.hasOwnership;
     base.has_construction_rights = el.hasConstructionRights;
+    base.land_for_sale = (el.ownership & 8) !== 0;
+    base.construction_rights_for_sale = (el.ownership & 4) !== 0;
   } else if (el.type === "footpath") {
     base.is_queue = el.isQueue;
     base.edges = el.edges;
@@ -62,6 +64,8 @@ function summarizeTile(tx: number, ty: number, full: boolean): CompactTileInfo {
   let waterHeight = 0;
   let owned = false;
   let constructionRights = false;
+  let landForSale = false;
+  let rightsForSale = false;
   let hasPath = false;
   let hasQueue = false;
   let hasRide = false;
@@ -82,6 +86,8 @@ function summarizeTile(tx: number, ty: number, full: boolean): CompactTileInfo {
       waterHeight = el.waterHeight;
       owned = el.hasOwnership;
       constructionRights = el.hasConstructionRights;
+      landForSale = (el.ownership & 8) !== 0;
+      rightsForSale = (el.ownership & 4) !== 0;
     } else if (el.type === "footpath") {
       hasPath = true;
       if (el.isQueue) hasQueue = true;
@@ -104,6 +110,8 @@ function summarizeTile(tx: number, ty: number, full: boolean): CompactTileInfo {
     water_height: waterHeight,
     owned,
     construction_rights: constructionRights,
+    land_for_sale: landForSale,
+    construction_rights_for_sale: rightsForSale,
     has_path: hasPath,
     has_queue: hasQueue,
     has_ride: hasRide,
@@ -123,10 +131,80 @@ function tileAsciiChar(t: CompactTileInfo): string {
   if (t.has_queue) return "Q";
   if (t.has_path) return "P";
   if (t.water_height > t.surface_z) return "~";
-  if (!t.owned) return "#";
+  if (!t.owned) {
+    if (t.land_for_sale) return "$";
+    if (t.construction_rights_for_sale) return "C";
+    return "#";
+  }
   if (t.has_scenery) return "T";
   if (t.slope !== 0) return "^";
   return ".";
+}
+
+function findAdjacentPurchasableRect(
+  forSaleGrid: Uint8Array,
+  ownedGrid: Uint8Array,
+  sizeX: number,
+  sizeY: number,
+  pricePerTile: number
+): { x1: number; y1: number; x2: number; y2: number; tiles: number; estimated_cost: number } | null {
+  // Find a for-sale tile directly bordering owned land and expand into a clean up-to-6x6 rectangle
+  let seedX = -1;
+  let seedY = -1;
+  for (let ty = 1; ty < sizeY - 1 && seedX === -1; ty++) {
+    for (let tx = 1; tx < sizeX - 1; tx++) {
+      const idx = ty * sizeX + tx;
+      if (!forSaleGrid[idx]) continue;
+      if (
+        ownedGrid[idx - 1] ||
+        ownedGrid[idx + 1] ||
+        ownedGrid[idx - sizeX] ||
+        ownedGrid[idx + sizeX]
+      ) {
+        seedX = tx;
+        seedY = ty;
+        break;
+      }
+    }
+  }
+  if (seedX === -1) return null;
+
+  let x1 = seedX;
+  let x2 = seedX;
+  let y1 = seedY;
+  let y2 = seedY;
+
+  const rectAllForSale = (ax1: number, ay1: number, ax2: number, ay2: number): boolean => {
+    if (ax1 < 1 || ay1 < 1 || ax2 >= sizeX - 1 || ay2 >= sizeY - 1) return false;
+    for (let y = ay1; y <= ay2; y++) {
+      for (let x = ax1; x <= ax2; x++) {
+        if (!forSaleGrid[y * sizeX + x]) return false;
+      }
+    }
+    return true;
+  };
+
+  for (let step = 0; step < 5; step++) {
+    let grew = false;
+    if (x2 - x1 + 1 < 6 && rectAllForSale(x1, y1, x2 + 1, y2)) {
+      x2++;
+      grew = true;
+    } else if (x2 - x1 + 1 < 6 && rectAllForSale(x1 - 1, y1, x2, y2)) {
+      x1--;
+      grew = true;
+    }
+    if (y2 - y1 + 1 < 6 && rectAllForSale(x1, y1, x2, y2 + 1)) {
+      y2++;
+      grew = true;
+    } else if (y2 - y1 + 1 < 6 && rectAllForSale(x1, y1 - 1, x2, y2)) {
+      y1--;
+      grew = true;
+    }
+    if (!grew) break;
+  }
+
+  const tiles = (x2 - x1 + 1) * (y2 - y1 + 1);
+  return { x1, y1, x2, y2, tiles, estimated_cost: tiles * pricePerTile };
 }
 
 export function createMapHandlers(state: BridgeState) {
@@ -140,20 +218,55 @@ export function createMapHandlers(state: BridgeState) {
       let maxX = -1;
       let maxY = -1;
       let ownedCount = 0;
+
+      let lfsMinX = sizeX;
+      let lfsMinY = sizeY;
+      let lfsMaxX = -1;
+      let lfsMaxY = -1;
+      let lfsCount = 0;
+
+      let crMinX = sizeX;
+      let crMinY = sizeY;
+      let crMaxX = -1;
+      let crMaxY = -1;
+      let crCount = 0;
+
+      const ownedGrid = new Uint8Array(sizeX * sizeY);
+      const lfsGrid = new Uint8Array(sizeX * sizeY);
+      const crGrid = new Uint8Array(sizeX * sizeY);
       const parkEntrances: Array<{ tile_x: number; tile_y: number; z: number; direction: number }> = [];
 
       for (let ty = 0; ty < sizeY; ty++) {
         for (let tx = 0; tx < sizeX; tx++) {
           const tile = map.getTile(tx, ty);
+          const idx = ty * sizeX + tx;
           for (let i = 0; i < tile.numElements; i++) {
             const el = tile.getElement(i);
             if (el.type === "surface") {
               if (el.hasOwnership) {
                 ownedCount++;
+                ownedGrid[idx] = 1;
                 if (tx < minX) minX = tx;
                 if (ty < minY) minY = ty;
                 if (tx > maxX) maxX = tx;
                 if (ty > maxY) maxY = ty;
+              } else {
+                if ((el.ownership & 8) !== 0) {
+                  lfsCount++;
+                  lfsGrid[idx] = 1;
+                  if (tx < lfsMinX) lfsMinX = tx;
+                  if (ty < lfsMinY) lfsMinY = ty;
+                  if (tx > lfsMaxX) lfsMaxX = tx;
+                  if (ty > lfsMaxY) lfsMaxY = ty;
+                }
+                if ((el.ownership & 4) !== 0) {
+                  crCount++;
+                  crGrid[idx] = 1;
+                  if (tx < crMinX) crMinX = tx;
+                  if (ty < crMinY) crMinY = ty;
+                  if (tx > crMaxX) crMaxX = tx;
+                  if (ty > crMaxY) crMaxY = ty;
+                }
               }
             } else if (el.type === "entrance" && el.object === 2 && el.sequence === 0) {
               // object === 2 is park entrance in OpenRCT2
@@ -168,6 +281,9 @@ export function createMapHandlers(state: BridgeState) {
         }
       }
 
+      const landPrice = park.landPrice ?? 0;
+      const rightsPrice = park.constructionRightsPrice ?? 0;
+
       return {
         width: sizeX,
         height: sizeY,
@@ -180,6 +296,30 @@ export function createMapHandlers(state: BridgeState) {
                 max_x: maxX,
                 max_y: maxY,
                 owned_tile_count: ownedCount,
+              }
+            : null,
+        land_price: landPrice,
+        construction_rights_price: rightsPrice,
+        land_for_sale:
+          lfsCount > 0
+            ? {
+                min_x: lfsMinX,
+                min_y: lfsMinY,
+                max_x: lfsMaxX,
+                max_y: lfsMaxY,
+                tile_count: lfsCount,
+                adjacent_sample_rect: findAdjacentPurchasableRect(lfsGrid, ownedGrid, sizeX, sizeY, landPrice),
+              }
+            : null,
+        construction_rights_for_sale:
+          crCount > 0
+            ? {
+                min_x: crMinX,
+                min_y: crMinY,
+                max_x: crMaxX,
+                max_y: crMaxY,
+                tile_count: crCount,
+                adjacent_sample_rect: findAdjacentPurchasableRect(crGrid, ownedGrid, sizeX, sizeY, rightsPrice),
               }
             : null,
         num_rides: map.numRides,
@@ -215,7 +355,8 @@ export function createMapHandlers(state: BridgeState) {
         y,
         width,
         height,
-        ascii_legend: ".=flat_owned ^=sloped_owned T=scenery P=path Q=queue R=ride E=entrance ~=water #=unowned",
+        ascii_legend:
+          ".=flat_owned ^=sloped_owned T=scenery P=path Q=queue R=ride E=entrance ~=water $=land_for_sale C=rights_for_sale #=unowned",
         ascii_map: asciiMap,
         tiles,
       };
