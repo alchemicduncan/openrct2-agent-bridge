@@ -796,20 +796,6 @@ export function checkRideReachability(rideId: number): RideReachabilityCheck {
       reachable: true,
     };
   }
-  const st = ride.stations[0];
-  const hasEntrance = Boolean(st?.entrance);
-  const hasExit = Boolean(st?.exit);
-  if (!st || !st.entrance || !st.exit) {
-    return {
-      park_entrance_count: entrances.length,
-      has_entrance: hasEntrance,
-      has_exit: hasExit,
-      entrance_reachable: false,
-      exit_reachable: false,
-      reachable: false,
-      reason: !hasEntrance ? "missing entrance booth" : "missing exit booth",
-    };
-  }
   const isBoothReachable = (booth: CoordsXYZD): boolean => {
     const bt = { x: Math.floor(booth.x / 32), y: Math.floor(booth.y / 32) };
     const outDir = (booth.direction + 2) & 3;
@@ -822,21 +808,56 @@ export function checkRideReachability(rideId: number): RideReachabilityCheck {
     }
     return false;
   };
-  const entOk = isBoothReachable(st.entrance);
-  const exOk = isBoothReachable(st.exit);
-  let reason: string | undefined;
-  if (!entOk && !exOk) reason = "neither entrance nor exit path reaches the park entrance";
-  else if (!entOk) reason = "entrance queue does not connect to the park entrance network";
-  else if (!exOk) reason = "exit path does not connect to the park entrance network";
+
+  // Check ALL active stations (critical for multi-station transport rides like Railways, Monorails, Chairlifts!)
+  const activeStations = ride.stations
+    .map((st, idx) => ({ st, idx }))
+    .filter((entry) => entry.st && (entry.st.start !== null || entry.st.entrance !== null || entry.st.exit !== null));
+  if (activeStations.length === 0) {
+    return {
+      park_entrance_count: entrances.length,
+      has_entrance: false,
+      has_exit: false,
+      entrance_reachable: false,
+      exit_reachable: false,
+      reachable: false,
+      reason: "no active stations found",
+    };
+  }
+
+  let allHasEnt = true;
+  let allHasEx = true;
+  let allEntOk = true;
+  let allExOk = true;
+  const issues: string[] = [];
+  for (const { st, idx } of activeStations) {
+    const label = activeStations.length > 1 ? `Station ${idx} ` : "";
+    if (!st.entrance) {
+      allHasEnt = false;
+      allEntOk = false;
+      issues.push(`${label}missing entrance booth`);
+    } else if (!isBoothReachable(st.entrance)) {
+      allEntOk = false;
+      issues.push(`${label}entrance queue not connected to park entrance`);
+    }
+    if (!st.exit) {
+      allHasEx = false;
+      allExOk = false;
+      issues.push(`${label}missing exit booth`);
+    } else if (!isBoothReachable(st.exit)) {
+      allExOk = false;
+      issues.push(`${label}exit path not connected to park entrance`);
+    }
+  }
 
   return {
     park_entrance_count: entrances.length,
-    has_entrance: true,
-    has_exit: true,
-    entrance_reachable: entOk,
-    exit_reachable: exOk,
-    reachable: entOk && exOk,
-    reason,
+    has_entrance: allHasEnt,
+    has_exit: allHasEx,
+    entrance_reachable: allEntOk,
+    exit_reachable: allExOk,
+    reachable: allEntOk && allExOk,
+    reason: issues.length > 0 ? issues.join("; ") : undefined,
   };
 }
 
@@ -906,17 +927,10 @@ export function auditParkHygiene(): HygieneAuditResult {
     }
     if (ride.classification === "stall" || ride.classification === "facility") continue;
 
-    const st = ride.stations[0];
-    if (!st) continue;
-    if (!st.entrance || !st.exit) {
-      unconnectedRides.push({
-        ride_id: ride.id,
-        name: ride.name,
-        status: ride.status,
-        issue: !st.entrance ? "missing entrance booth" : "missing exit booth",
-      });
-      continue;
-    }
+    const activeSts = ride.stations
+      .map((st, idx) => ({ st, idx }))
+      .filter((e) => e.st && (e.st.start !== null || e.st.entrance !== null || e.st.exit !== null));
+    if (activeSts.length === 0) continue;
 
     const checkBoothReachable = (booth: CoordsXYZD): boolean => {
       const bt = { x: Math.floor(booth.x / 32), y: Math.floor(booth.y / 32) };
@@ -933,17 +947,34 @@ export function auditParkHygiene(): HygieneAuditResult {
       return false;
     };
 
-    if (entrances.length > 0) {
-      const entOk = checkBoothReachable(st.entrance);
-      const exOk = checkBoothReachable(st.exit);
-      if (!entOk || !exOk) {
-        unconnectedRides.push({
-          ride_id: ride.id,
-          name: ride.name,
-          status: ride.status,
-          issue: !entOk && !exOk ? "entrance & exit not connected to park entrance" : !entOk ? "entrance not connected" : "exit not connected",
-        });
+    const rideIssues: string[] = [];
+    for (const { st, idx } of activeSts) {
+      const lbl = activeSts.length > 1 ? `Station ${idx} ` : "";
+      if (!st.entrance || !st.exit) {
+        rideIssues.push(!st.entrance ? `${lbl}missing entrance booth` : `${lbl}missing exit booth`);
+        continue;
       }
+      if (entrances.length > 0) {
+        const entOk = checkBoothReachable(st.entrance);
+        const exOk = checkBoothReachable(st.exit);
+        if (!entOk || !exOk) {
+          rideIssues.push(
+            !entOk && !exOk
+              ? `${lbl}entrance & exit not connected`
+              : !entOk
+                ? `${lbl}entrance not connected`
+                : `${lbl}exit not connected`
+          );
+        }
+      }
+    }
+    if (rideIssues.length > 0) {
+      unconnectedRides.push({
+        ride_id: ride.id,
+        name: ride.name,
+        status: ride.status,
+        issue: rideIssues.join("; "),
+      });
     }
   }
 

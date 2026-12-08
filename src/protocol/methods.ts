@@ -953,6 +953,7 @@ export interface BridgeMethodMap {
       entrance_style?: number;
       num_trains?: number;
       cars_per_train?: number;
+      mode?: number;
       block_sectioned?: boolean;
       auto_relocate?: boolean;
       buffer?: number;

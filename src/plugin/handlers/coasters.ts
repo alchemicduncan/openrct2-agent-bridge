@@ -473,6 +473,12 @@ export function createCoasterHandlers(state: BridgeState) {
       let exitBooth = buildBoothsForSim(tileX, tileY, direction, sim.positions).exitBooth;
       let endTile = worldToTile(sim.endCursor.x, sim.endCursor.y);
       let placedOk = false;
+      let extraStationBooths: Array<{
+        station: number;
+        z: number;
+        entrance: { tile_x: number; tile_y: number; direction: number; path_tile_x: number; path_tile_y: number };
+        exit: { tile_x: number; tile_y: number; direction: number; path_tile_x: number; path_tile_y: number };
+      }> = [];
 
       for (let candIdx = 0; candIdx < candidateSpots.length; candIdx++) {
         const cand = candidateSpots[candIdx];
@@ -673,6 +679,148 @@ export function createCoasterHandlers(state: BridgeState) {
         }
         totalCost += exitRes.cost ?? 0;
 
+        // Automatically detect & place entrance + exit booths on ALL secondary stations (station 1..3)
+        // for multi-station transport rides (Miniature Railway, Monorail, Chairlift) or dual-station coasters!
+        extraStationBooths = [];
+        const builtRide = map.getRide(rideId);
+        let extraStationFailed: Record<string, unknown> | null = null;
+        if (builtRide) {
+          for (let stIdx = 1; stIdx < builtRide.stations.length; stIdx++) {
+            const stInfo = builtRide.stations[stIdx];
+            if (!stInfo || !stInfo.start) continue;
+
+            // Collect track tiles belonging to this secondary station
+            const stCenter = worldToTile(stInfo.start.x, stInfo.start.y);
+            const stTrackTiles: PlacedTrackTile[] = [];
+            let stZ = stInfo.start.z;
+            const scanR = Math.max(8, stInfo.length + 3);
+            for (
+              let sx = Math.max(1, stCenter.tile_x - scanR);
+              sx <= Math.min(map.size.x - 2, stCenter.tile_x + scanR);
+              sx++
+            ) {
+              for (
+                let sy = Math.max(1, stCenter.tile_y - scanR);
+                sy <= Math.min(map.size.y - 2, stCenter.tile_y + scanR);
+                sy++
+              ) {
+                const t = map.getTile(sx, sy);
+                for (let ei = 0; ei < t.numElements; ei++) {
+                  const el = t.getElement(ei);
+                  if (el.type !== "track" || el.isGhost || el.ride !== rideId) continue;
+                  const isStPiece =
+                    el.trackType === TrackElemType.BeginStation ||
+                    el.trackType === TrackElemType.MiddleStation ||
+                    el.trackType === TrackElemType.EndStation;
+                  if (isStPiece && el.station === stIdx) {
+                    stZ = el.baseZ;
+                    stTrackTiles.push({
+                      tile_x: sx,
+                      tile_y: sy,
+                      z: el.baseZ,
+                      track_type: el.trackType,
+                      sequence: el.sequence ?? 0,
+                      direction: el.direction & 3,
+                    });
+                  } else {
+                    stTrackTiles.push({
+                      tile_x: sx,
+                      tile_y: sy,
+                      z: el.baseZ,
+                      track_type: TrackElemType.Flat,
+                      sequence: el.sequence ?? 0,
+                      direction: el.direction & 3,
+                    });
+                  }
+                }
+              }
+            }
+
+            const stSlots = computeValidBoothSlots(stTrackTiles);
+            let placedPair: {
+              entrance: { tile_x: number; tile_y: number; direction: number; path_tile_x: number; path_tile_y: number };
+              exit: { tile_x: number; tile_y: number; direction: number; path_tile_x: number; path_tile_y: number };
+            } | null = null;
+
+            for (let a = 0; a < stSlots.length && !placedPair; a++) {
+              const sEnt = stSlots[a];
+              const r1 = await executeActionAsync("rideentranceexitplace", {
+                x: sEnt.tile_x * TILE_SIZE,
+                y: sEnt.tile_y * TILE_SIZE,
+                direction: sEnt.direction,
+                ride: rideId,
+                station: stIdx,
+                isExit: false,
+              });
+              if (!r1.ok) continue;
+              let exitOk = false;
+              for (let b = stSlots.length - 1; b >= 0; b--) {
+                if (b === a) continue;
+                const sEx = stSlots[b];
+                if (sEx.tile_x === sEnt.tile_x && sEx.tile_y === sEnt.tile_y) continue;
+                const r2 = await executeActionAsync("rideentranceexitplace", {
+                  x: sEx.tile_x * TILE_SIZE,
+                  y: sEx.tile_y * TILE_SIZE,
+                  direction: sEx.direction,
+                  ride: rideId,
+                  station: stIdx,
+                  isExit: true,
+                });
+                if (r2.ok) {
+                  totalCost += (r1.cost ?? 0) + (r2.cost ?? 0);
+                  placedPair = {
+                    entrance: {
+                      tile_x: sEnt.tile_x,
+                      tile_y: sEnt.tile_y,
+                      direction: sEnt.direction,
+                      path_tile_x: sEnt.path_tile_x,
+                      path_tile_y: sEnt.path_tile_y,
+                    },
+                    exit: {
+                      tile_x: sEx.tile_x,
+                      tile_y: sEx.tile_y,
+                      direction: sEx.direction,
+                      path_tile_x: sEx.path_tile_x,
+                      path_tile_y: sEx.path_tile_y,
+                    },
+                  };
+                  exitOk = true;
+                  break;
+                }
+              }
+              if (!exitOk) {
+                await executeActionAsync("rideentranceexitremove", {
+                  x: sEnt.tile_x * TILE_SIZE,
+                  y: sEnt.tile_y * TILE_SIZE,
+                  ride: rideId,
+                  station: stIdx,
+                  isExit: false,
+                });
+              }
+            }
+
+            if (!placedPair) {
+              extraStationFailed = {
+                ok: false,
+                error_message: `Could not place entrance/exit booths on Station ${stIdx} (near ${stCenter.tile_x},${stCenter.tile_y}).`,
+              };
+              break;
+            }
+            extraStationBooths.push({
+              station: stIdx,
+              z: stZ,
+              entrance: placedPair.entrance,
+              exit: placedPair.exit,
+            });
+          }
+        }
+
+        if (extraStationFailed) {
+          await executeActionAsync("ridedemolish", { ride: rideId, modifyType: 0 });
+          lastFailure = extraStationFailed;
+          continue;
+        }
+
         placedOk = true;
         break;
       }
@@ -724,43 +872,90 @@ export function createCoasterHandlers(state: BridgeState) {
             : defaultPal.vehicle_trim,
       });
 
-      // Auto-connect exit footpath and appropriately sized coaster queue (with Queue TVs if long!)
+      // Auto-connect exit footpath and appropriately sized coaster/transport queues for ALL stations!
       let autoConnectedExit = false;
       let autoConnectedEntrance = false;
       let queueTilesPlaced = 0;
+      const stationReports: Array<{
+        station: number;
+        entrance: typeof entranceBooth;
+        exit: typeof exitBooth;
+        auto_connected_entrance: boolean;
+        auto_connected_exit: boolean;
+        queue_tiles_placed: number;
+      }> = [];
       if (autoConnectPaths) {
         const exitSurface = typeof params.surface_object === "number" ? Math.trunc(params.surface_object) : undefined;
         const queueSurface =
           typeof params.queue_surface_object === "number" ? Math.trunc(params.queue_surface_object) : undefined;
         const railingsObj =
           typeof params.railings_object === "number" ? Math.trunc(params.railings_object) : undefined;
-        const exitConn = await autoConnectBoothPath(exitBooth, false, z, {
-          maxDist: 8,
-          surfaceObject: exitSurface,
-          railingsObject: railingsObj,
-          rideId,
-        });
-        autoConnectedExit = exitConn.connected;
-        totalCost += exitConn.cost;
-
         const targetQueueLen =
           explicitQueueLength ??
           computeRecommendedQueueLength(map.getRide(rideId), {
             rideType,
-            numTrains: typeof params.num_trains === "number" ? Math.trunc(params.num_trains) : 2,
+            numTrains:
+              typeof params.num_trains === "number"
+                ? Math.trunc(params.num_trains)
+                : Math.max(2, 1 + extraStationBooths.length),
             carsPerTrain: typeof params.cars_per_train === "number" ? Math.trunc(params.cars_per_train) : undefined,
           });
-        const entConn = await autoConnectBoothPath(entranceBooth, true, z, {
-          maxDist: 10,
-          targetQueueLength: targetQueueLen,
-          placeQueueTvs: targetQueueLen >= 4,
-          surfaceObject: queueSurface,
-          railingsObject: railingsObj,
-          rideId,
+
+        const allStationsToConnect = [
+          { station: 0, z, entrance: entranceBooth, exit: exitBooth },
+          ...extraStationBooths,
+        ];
+        for (const stEntry of allStationsToConnect) {
+          const exitConn = await autoConnectBoothPath(stEntry.exit, false, stEntry.z, {
+            maxDist: 12,
+            surfaceObject: exitSurface,
+            railingsObject: railingsObj,
+            rideId,
+          });
+          totalCost += exitConn.cost;
+
+          const entConn = await autoConnectBoothPath(stEntry.entrance, true, stEntry.z, {
+            maxDist: 12,
+            targetQueueLength: targetQueueLen,
+            placeQueueTvs: targetQueueLen >= 4,
+            surfaceObject: queueSurface,
+            railingsObject: railingsObj,
+            rideId,
+          });
+          totalCost += entConn.cost;
+          queueTilesPlaced += entConn.tiles_placed;
+          if (stEntry.station === 0) {
+            autoConnectedExit = exitConn.connected;
+            autoConnectedEntrance = entConn.connected;
+          }
+          stationReports.push({
+            station: stEntry.station,
+            entrance: stEntry.entrance,
+            exit: stEntry.exit,
+            auto_connected_entrance: entConn.connected,
+            auto_connected_exit: exitConn.connected,
+            queue_tiles_placed: entConn.tiles_placed,
+          });
+        }
+      } else {
+        stationReports.push({
+          station: 0,
+          entrance: entranceBooth,
+          exit: exitBooth,
+          auto_connected_entrance: false,
+          auto_connected_exit: false,
+          queue_tiles_placed: 0,
         });
-        autoConnectedEntrance = entConn.connected;
-        queueTilesPlaced = entConn.tiles_placed;
-        totalCost += entConn.cost;
+        for (const stEntry of extraStationBooths) {
+          stationReports.push({
+            station: stEntry.station,
+            entrance: stEntry.entrance,
+            exit: stEntry.exit,
+            auto_connected_entrance: false,
+            auto_connected_exit: false,
+            queue_tiles_placed: 0,
+          });
+        }
       }
 
       if (typeof params.name === "string" && params.name.length > 0) {
@@ -811,7 +1006,7 @@ export function createCoasterHandlers(state: BridgeState) {
         93: 8,  // Monster Trucks
         12: 8,  // Mini Helicopters
         61: 8,  // Ghost Train
-        18: 8,  // Boat Hire
+        8: 8,   // Boat Hire
         67: 6,  // Mini Golf
       };
 
@@ -844,24 +1039,40 @@ export function createCoasterHandlers(state: BridgeState) {
         }
       };
 
+      const totalStations = 1 + extraStationBooths.length;
+      const isShuttleTransport =
+        !sim.closed && totalStations >= 2 && (rideType === 5 || rideType === 6 || rideType === 63);
+
       const wantBlockSectioned =
         params.block_sectioned === true ||
         (params.block_sectioned !== false && hasBlockBrakes && hasLift && sim.closed);
-      if (wantBlockSectioned && hasBlockBrakes && hasLift) {
-        const modeRes = await executeActionAsync("ridesetsetting", {
+      if (typeof params.mode === "number") {
+        await executeActionAsync("ridesetsetting", {
+          ride: rideId,
+          setting: RideSetSettingCode.mode,
+          value: Math.trunc(params.mode),
+        });
+      } else if (isShuttleTransport) {
+        await executeActionAsync("ridesetsetting", {
+          ride: rideId,
+          setting: RideSetSettingCode.mode,
+          value: 4, // RideMode::shuttle (point-to-point 2-station Miniature Railway / Monorail!)
+        });
+      } else if (wantBlockSectioned && hasBlockBrakes && hasLift) {
+        await executeActionAsync("ridesetsetting", {
           ride: rideId,
           setting: RideSetSettingCode.mode,
           value: 34, // RideMode::continuousCircuitBlockSectioned
         });
-        const desiredTrains =
-          typeof params.num_trains === "number" ? clamp(Math.trunc(params.num_trains), 1, 8) : 2;
-        if (modeRes.ok) {
-          await ensureMultiTrains(desiredTrains);
-        } else {
-          await ensureMultiTrains(desiredTrains);
-        }
-      } else if (typeof params.num_trains === "number") {
+      }
+
+      if (typeof params.num_trains === "number") {
         await ensureMultiTrains(clamp(Math.trunc(params.num_trains), 1, 32));
+      } else if (wantBlockSectioned && hasBlockBrakes && hasLift) {
+        await ensureMultiTrains(Math.max(2, totalStations));
+      } else if (totalStations >= 2 && sim.closed) {
+        // Multi-station transport loop: run at least 1 train per station!
+        await ensureMultiTrains(totalStations);
       } else if (MULTI_VEHICLE_DEFAULTS[rideType] !== undefined) {
         await ensureMultiTrains(MULTI_VEHICLE_DEFAULTS[rideType]);
       } else if (sim.closed && stationLength >= 4) {
@@ -990,6 +1201,8 @@ export function createCoasterHandlers(state: BridgeState) {
         has_block_brakes: hasBlockBrakes,
         entrance: entranceBooth,
         exit: exitBooth,
+        station_count: stationReports.length,
+        stations: stationReports,
         auto_connected_entrance: autoConnectedEntrance,
         auto_connected_exit: autoConnectedExit,
         queue_tiles_placed: queueTilesPlaced,

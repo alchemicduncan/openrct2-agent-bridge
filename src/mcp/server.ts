@@ -918,7 +918,7 @@ export function createOpenRCT2McpServer(clientOrOptions?: OpenRCT2Client | OpenR
 
   server.tool(
     "build_coaster",
-    "Build a thrilling, closed-circuit roller coaster in ONE atomic call! Supports rich capability-aware presets ('auto', 'looper', 'corkscrew', 'twister', 'hyper_hills', 'figure_eight', 'helix_drop', 'wild_mouse', 'hills', 'out_and_back') OR creative custom piece scripts using ANY of OpenRCT2's 350 track elements & macros (station:5, lift:7, steep_drop:1, loop_left, corkscrew_left, helix_right_down:1, banked_turn_right_3, s_bend_left, photo, brakes, booster, etc.) with automatic 3D loop closing (auto_close=true), vibrant colors, auto-connected sized queues (default 6 tiles + Queue TVs), and full rollback on clearance errors.",
+    "Build a thrilling closed-circuit coaster OR multi-station transport/specialty ride in ONE atomic call! Supports capability-aware presets ('auto', 'looper', 'corkscrew', 'twister', 'hyper_hills', 'figure_eight', 'helix_drop', 'wild_mouse', 'hills', 'out_and_back') OR custom piece scripts using ANY of OpenRCT2's 350 track elements & macros (including MULTIPLE `station:4` blocks for 2-4 station Miniature Railways, Monorails, & Chairlifts — automatically places entrance/exit booths, auto-connects queues & exits for EVERY station, auto-enables shuttle mode for 2-station point-to-point tracks, and runs 1 train per station on closed loops!).",
     {
       ride_type: z.number().int().describe("Coaster ride_type from list_available_rides"),
       ride_object: z.number().int().describe("Object index from list_available_rides"),
@@ -965,8 +965,9 @@ export function createOpenRCT2McpServer(clientOrOptions?: OpenRCT2Client | OpenR
       vehicle_colour_body: z.number().int().min(0).max(31).optional(),
       vehicle_colour_trim: z.number().int().min(0).max(31).optional(),
       entrance_style: z.number().int().optional().describe("Station style index from list_available_paths.entrance_styles"),
-      num_trains: z.number().int().min(1).max(16).optional().describe("Number of trains/vehicles (defaults to 2 when block-sectioned with block_brakes!)"),
+      num_trains: z.number().int().min(1).max(16).optional().describe("Number of trains/vehicles (defaults to 2 when block-sectioned or 1 per station on multi-station loops!)"),
       cars_per_train: z.number().int().min(1).max(12).optional().describe("Optional cars per train override"),
+      mode: z.number().int().min(0).max(36).optional().describe("Optional explicit RideMode ID (e.g. 4=shuttle for 2-station point-to-point Monorail/Railway, 12=race for Go-Karts, 8=station_to_station for Chairlift)"),
       block_sectioned: z.boolean().optional().describe("Enable continuousCircuitBlockSectioned (mode=34) for safe multi-train operation when coaster has block_brakes + lift (default true)"),
       auto_relocate: z.boolean().optional().describe("If requested spot collides with existing rides/paths/edges, automatically rotate or shift to nearest zero-collision spot (default true)"),
       buffer: z.number().int().min(0).max(4).optional().describe("Clearance tiles around existing rides/entrances when relocating (default 1)"),
@@ -1117,10 +1118,10 @@ export function createOpenRCT2McpServer(clientOrOptions?: OpenRCT2Client | OpenR
 
   server.tool(
     "build_station_building",
-    "Build a custom multi-tier architectural station house (exterior walls + flush roof canopy) around a roller coaster, water ride, or transport ride station in ONE call! Auto-selects biome/theme-matched walls and roofs, leaves track entry/exit tunnels and entrance/exit booth doorways cleanly open, and protects cash reserves.",
+    "Build a custom multi-tier architectural station house (exterior walls + flush roof canopy) around a roller coaster, water ride, or transport ride station in ONE call! Omit `station` to automatically house ALL stations (0..3) of a multi-station Miniature Railway, Monorail, or Chairlift. Auto-selects biome/theme-matched walls and roofs, leaves track tunnels and booth doorways open, and protects cash reserves.",
     {
       ride_id: z.number().int().describe("Target tracked ride ID (coaster, railway, monorail, log flume, etc.)"),
-      station: z.number().int().min(0).max(3).optional().describe("Station index 0..3 (default 0)"),
+      station: z.number().int().min(0).max(3).optional().describe("Optional single station index 0..3 (omit to house ALL stations on multi-station rides!)"),
       scenery_group: z.string().optional().describe("Optional scenery theme substring (e.g. 'egypt', 'medieval', 'mine', 'pirate', 'roman', 'wood')"),
       wall_object: z.number().int().optional().describe("Optional explicit wall object index from list_available_scenery(object_type='wall')"),
       roof_object: z.number().int().optional().describe("Optional explicit roof small_scenery object index"),

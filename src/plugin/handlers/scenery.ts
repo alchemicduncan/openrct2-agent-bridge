@@ -832,7 +832,8 @@ export function createSceneryHandlers(state: BridgeState) {
     async build_station_building(params: Record<string, unknown>) {
       state.requireWritable();
       const rideId = Math.trunc(requireNumber(params, "ride_id"));
-      const stationIndex = typeof params.station === "number" ? clamp(Math.trunc(params.station), 0, 3) : 0;
+      const explicitStation =
+        typeof params.station === "number" ? clamp(Math.trunc(params.station), 0, 3) : null;
       const ride = map.getRide(rideId);
       if (!ride) {
         throw new BridgeRpcError(JsonRpcErrorCode.InvalidParams, `Ride ${rideId} not found.`);
@@ -878,7 +879,7 @@ export function createSceneryHandlers(state: BridgeState) {
               (el.trackType === TrackElemType.BeginStation ||
                 el.trackType === TrackElemType.MiddleStation ||
                 el.trackType === TrackElemType.EndStation) &&
-              (el.station ?? 0) === stationIndex
+              (explicitStation === null || (el.station ?? 0) === explicitStation)
             ) {
               stationTiles.push({
                 x,
@@ -898,7 +899,7 @@ export function createSceneryHandlers(state: BridgeState) {
       if (stationTiles.length === 0) {
         return {
           ok: false,
-          error_message: `No station track tiles found for ride '${ride.name}' (ride_id=${rideId}, station=${stationIndex}). Use build_themed_structure for flat rides or stalls.`,
+          error_message: `No station track tiles found for ride '${ride.name}' (ride_id=${rideId}${explicitStation !== null ? `, station=${explicitStation}` : ""}). Use build_themed_structure for flat rides or stalls.`,
           walls_placed: 0,
           roofs_placed: 0,
         };
@@ -950,17 +951,18 @@ export function createSceneryHandlers(state: BridgeState) {
       let detectedWallStepZ = 16;
       let highestWallTopZ = baseZ;
 
-      // Place exterior side walls on both flanks of the station (leaving booth doorways open at ground tier
-      // and leaving track entry/exit tunnel ends open!)
+      // Place exterior side walls on both flanks of every targeted station tile (using each tile's own baseZ
+      // so multi-station transport rides at different elevations all get crisp walls & roofs!)
       for (const st of stationTiles) {
         const sideEdges = [(st.dir + 1) & 3, (st.dir + 3) & 3];
+        let tileWallTopZ = st.baseZ;
         for (const edge of sideEdges) {
           const nx = st.x + DirectionDelta[edge].dx;
           const ny = st.y + DirectionDelta[edge].dy;
           if (stationSet.has(`${nx},${ny}`)) continue;
           const hasBoothOnSide = boothTiles.has(`${nx},${ny}`);
 
-          let curZ = baseZ;
+          let curZ = st.baseZ;
           for (let tier = 0; tier < requestedTiers && totalCost < budget; tier++) {
             // Skip ground-level wall across a booth doorway so guests walk straight into the station
             if (tier === 0 && hasBoothOnSide) {
@@ -968,7 +970,7 @@ export function createSceneryHandlers(state: BridgeState) {
               continue;
             }
             const w = tileToWorld(st.x, st.y);
-            const res = await executeActionAsync("wallplace", {
+            let res = await executeActionAsync("wallplace", {
               x: w.x,
               y: w.y,
               z: curZ,
@@ -978,29 +980,56 @@ export function createSceneryHandlers(state: BridgeState) {
               secondaryColour,
               tertiaryColour: 0,
             });
+            let placedAtX = st.x;
+            let placedAtY = st.y;
+            let placedEdge = edge;
+            // Fallback for wide station tracks (e.g. Miniature Railway): place on exterior face of neighbor tile!
+            if (!res.ok && !hasBoothOnSide && nx >= 1 && ny >= 1 && nx < map.size.x - 1 && ny < map.size.y - 1) {
+              const nw = tileToWorld(nx, ny);
+              const oppEdge = (edge + 2) & 3;
+              const altRes = await executeActionAsync("wallplace", {
+                x: nw.x,
+                y: nw.y,
+                z: curZ,
+                object: palette.wallIndex,
+                edge: oppEdge,
+                primaryColour,
+                secondaryColour,
+                tertiaryColour: 0,
+              });
+              if (altRes.ok) {
+                res = altRes;
+                placedAtX = nx;
+                placedAtY = ny;
+                placedEdge = oppEdge;
+              }
+            }
             if (res.ok) {
               wallsPlaced++;
               totalCost += res.cost ?? 0;
-              const clearZ = findPlacedWallClearanceZ(st.x, st.y, curZ, edge);
+              const clearZ = findPlacedWallClearanceZ(placedAtX, placedAtY, curZ, placedEdge);
               if (clearZ > curZ) {
                 detectedWallStepZ = clearZ - curZ;
+                if (clearZ > tileWallTopZ) tileWallTopZ = clearZ;
                 if (clearZ > highestWallTopZ) highestWallTopZ = clearZ;
                 curZ = clearZ;
               } else {
                 curZ += detectedWallStepZ;
+                if (curZ > tileWallTopZ) tileWallTopZ = curZ;
                 if (curZ > highestWallTopZ) highestWallTopZ = curZ;
               }
             } else {
               curZ += detectedWallStepZ;
             }
             // Keep stacking if we haven't reached track clearance height yet
-            if (tier === requestedTiers - 1 && curZ < maxTrackClearZ && requestedTiers < 4) {
+            if (tier === requestedTiers - 1 && curZ < st.clearanceZ && requestedTiers < 4) {
+              const extraW = tileToWorld(placedAtX, placedAtY);
               const extraRes = await executeActionAsync("wallplace", {
-                x: w.x,
-                y: w.y,
+                x: extraW.x,
+                y: extraW.y,
                 z: curZ,
                 object: palette.wallIndex,
-                edge,
+                edge: placedEdge,
                 primaryColour,
                 secondaryColour,
                 tertiaryColour: 0,
@@ -1008,24 +1037,22 @@ export function createSceneryHandlers(state: BridgeState) {
               if (extraRes.ok) {
                 wallsPlaced++;
                 totalCost += extraRes.cost ?? 0;
-                const clearZ = findPlacedWallClearanceZ(st.x, st.y, curZ, edge);
+                const clearZ = findPlacedWallClearanceZ(placedAtX, placedAtY, curZ, placedEdge);
+                if (clearZ > tileWallTopZ) tileWallTopZ = clearZ;
                 if (clearZ > highestWallTopZ) highestWallTopZ = clearZ;
               }
             }
           }
         }
-      }
 
-      // Cap the station with matching roof pieces at or above track clearance Z
-      const roofZ = Math.max(highestWallTopZ, maxTrackClearZ);
-      if (palette.roofIndex !== null) {
-        for (const st of stationTiles) {
-          if (totalCost >= budget) break;
+        // Cap this station tile with matching roof at or above its own track clearance Z
+        if (palette.roofIndex !== null && totalCost < budget) {
+          const tileRoofZ = Math.max(tileWallTopZ, st.clearanceZ);
           const w = tileToWorld(st.x, st.y);
           const res = await executeActionAsync("smallsceneryplace", {
             x: w.x,
             y: w.y,
-            z: roofZ,
+            z: tileRoofZ,
             direction: st.dir,
             object: palette.roofIndex,
             quadrant: 0,
@@ -1039,6 +1066,8 @@ export function createSceneryHandlers(state: BridgeState) {
           }
         }
       }
+
+      const roofZ = Math.max(highestWallTopZ, maxTrackClearZ);
 
       const ok = wallsPlaced > 0 || roofsPlaced > 0;
       state.recordActivity({
