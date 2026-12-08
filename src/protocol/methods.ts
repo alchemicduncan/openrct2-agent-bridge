@@ -1218,6 +1218,9 @@ export interface BridgeMethodMap {
     params: {
       ride_id: number;
       station?: number;
+      enclose_booths?: boolean;
+      portal_headers?: boolean;
+      use_track_doors?: boolean;
       scenery_group?: string;
       wall_object?: number;
       roof_object?: number;
@@ -1230,6 +1233,8 @@ export interface BridgeMethodMap {
       ok: boolean;
       ride_id?: number;
       ride_name?: string;
+      stations_housed?: number;
+      booths_enclosed?: boolean;
       detected_biome?: string;
       wall_object?: number | null;
       wall_name?: string | null;
@@ -1237,6 +1242,51 @@ export interface BridgeMethodMap {
       roof_name?: string | null;
       walls_placed: number;
       roofs_placed: number;
+      track_portals_created?: number;
+      track_doors_placed?: number;
+      path_doorways_created?: number;
+      roof_z?: number;
+      total_cost?: number;
+      error_message?: string;
+    };
+  };
+  build_ride_building: {
+    params: {
+      ride_id: number;
+      mode?: "auto" | "track_passthrough" | "station_hall" | "flat_ride";
+      x1?: number;
+      y1?: number;
+      x2?: number;
+      y2?: number;
+      width?: number;
+      height?: number;
+      station?: number;
+      use_track_doors?: boolean;
+      scenery_group?: string;
+      wall_object?: number;
+      roof_object?: number;
+      height_tiers?: number;
+      primary_colour?: number;
+      secondary_colour?: number;
+      budget?: number;
+    };
+    result: {
+      ok: boolean;
+      ride_id?: number;
+      ride_name?: string;
+      building_mode?: string;
+      bounds?: { min_x: number; min_y: number; max_x: number; max_y: number };
+      detected_biome?: string;
+      wall_object?: number | null;
+      wall_name?: string | null;
+      roof_object?: number | null;
+      roof_name?: string | null;
+      door_name?: string | null;
+      walls_placed: number;
+      roofs_placed: number;
+      track_portals_created?: number;
+      track_doors_placed?: number;
+      path_doorways_created?: number;
       roof_z?: number;
       total_cost?: number;
       error_message?: string;

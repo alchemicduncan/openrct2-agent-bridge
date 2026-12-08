@@ -181,7 +181,7 @@ export function buildObjectiveProgress(): ObjectiveProgressResult {
       break;
     }
     case "monthlyRideIncome": {
-      const rideIncome = Math.abs(safeMonthlyNet("ride_tickets"));
+      const rideIncome = Math.abs(safeMonthlyNet("park_ride_tickets"));
       currentValue = rideIncome;
       targetValue = obj.monthlyIncome;
       summary = `Achieve monthly ride ticket income of $${(targetValue / 10).toFixed(0)} (recent: $${(currentValue / 10).toFixed(0)}).`;

@@ -1118,10 +1118,13 @@ export function createOpenRCT2McpServer(clientOrOptions?: OpenRCT2Client | OpenR
 
   server.tool(
     "build_station_building",
-    "Build a custom multi-tier architectural station house (exterior walls + flush roof canopy) around a roller coaster, water ride, or transport ride station in ONE call! Omit `station` to automatically house ALL stations (0..3) of a multi-station Miniature Railway, Monorail, or Chairlift. Auto-selects biome/theme-matched walls and roofs, leaves track tunnels and booth doorways open, and protects cash reserves.",
+    "Build a full enclosed architectural station depot (exterior walls + front/back track portal headers + enclosed entrance/exit booth lobby + uniform flush roof) that a roller coaster, water ride, or transport ride STARTS INSIDE! Omit `station` to automatically house ALL stations (0..3) of a multi-station Miniature Railway, Monorail, or Chairlift. Auto-selects biome/theme-matched walls, roofs, and animated dark-ride track doors (on Ghost Train/Car Rides), leaves track entry/exit portals and guest doorways cleanly open, and protects cash reserves.",
     {
-      ride_id: z.number().int().describe("Target tracked ride ID (coaster, railway, monorail, log flume, etc.)"),
+      ride_id: z.number().int().describe("Target tracked ride ID (coaster, railway, monorail, log flume, ghost train, etc.)"),
       station: z.number().int().min(0).max(3).optional().describe("Optional single station index 0..3 (omit to house ALL stations on multi-station rides!)"),
+      enclose_booths: z.boolean().optional().describe("Wrap entrance/exit booths and lobby tiles inside the rectangular station depot (default true)"),
+      portal_headers: z.boolean().optional().describe("Place solid header wall courses above track entry/exit portals and booth doorways (default true)"),
+      use_track_doors: z.boolean().optional().describe("Install animated swinging track doors across portals when the ride supports them (e.g. Ghost Train, Car Ride; default true)"),
       scenery_group: z.string().optional().describe("Optional scenery theme substring (e.g. 'egypt', 'medieval', 'mine', 'pirate', 'roman', 'wood')"),
       wall_object: z.number().int().optional().describe("Optional explicit wall object index from list_available_scenery(object_type='wall')"),
       roof_object: z.number().int().optional().describe("Optional explicit roof small_scenery object index"),
@@ -1131,6 +1134,31 @@ export function createOpenRCT2McpServer(clientOrOptions?: OpenRCT2Client | OpenR
       budget: z.number().int().min(500).max(100000).optional().describe("Max budget in tenths of currency"),
     },
     async (args) => callBridge("build_station_building", args)
+  );
+
+  server.tool(
+    "build_ride_building",
+    "Build an enclosed multi-tier themed building that a ride GOES THROUGH or OPERATES INSIDE in ONE call! Supports: (1) 'track_passthrough' (default for tracked rides — builds a show building / mine shed / castle gatehouse / desert temple / train tunnel directly around a track section, auto-detecting entry & exit track portals with open tunnel mouths, foundation walls below elevated tracks, solid header walls above portals, animated doors on Ghost Trains/Car Rides, and a full flush roof — call twice on a long coaster to add multiple show buildings!); (2) 'station_hall' (encloses the station + booths + first launch/departure track tiles inside one grand hall the train bursts out of); (3) 'flat_ride' (default for flat rides — wraps a Carousel, Twister, Dodgems, Haunted House, etc. + booths inside an indoor hall!). Omit x1,y1,x2,y2 to auto-pick the best section!",
+    {
+      ride_id: z.number().int().describe("Target ride ID (coaster, log flume, railway, ghost train, car ride, or flat ride)"),
+      mode: z.enum(["auto", "track_passthrough", "station_hall", "flat_ride"]).optional().describe("Building archetype: 'auto' (track_passthrough for tracked rides, flat_ride for flat rides), 'track_passthrough', 'station_hall' (station + launch/departure hall), or 'flat_ride' (indoor flat-ride hall)"),
+      x1: z.number().int().optional().describe("Optional explicit building rectangle start tile X (omit to auto-select best pass-through track section)"),
+      y1: z.number().int().optional().describe("Optional explicit building rectangle start tile Y"),
+      x2: z.number().int().optional().describe("Optional explicit building rectangle end tile X"),
+      y2: z.number().int().optional().describe("Optional explicit building rectangle end tile Y"),
+      width: z.number().int().min(2).max(7).optional().describe("Auto-selected pass-through building width in tiles (default 4)"),
+      height: z.number().int().min(2).max(7).optional().describe("Auto-selected pass-through building height in tiles (default 4)"),
+      station: z.number().int().min(0).max(3).optional().describe("Station index 0..3 when mode='station_hall' (default 0)"),
+      use_track_doors: z.boolean().optional().describe("Install animated swinging doors across track portals when supported by the ride (default true)"),
+      scenery_group: z.string().optional().describe("Optional scenery theme substring (e.g. 'egypt', 'medieval', 'mine', 'pirate', 'roman', 'spooky')"),
+      wall_object: z.number().int().optional().describe("Optional explicit wall object index"),
+      roof_object: z.number().int().optional().describe("Optional explicit roof small_scenery object index"),
+      height_tiers: z.number().int().min(1).max(5).optional().describe("Wall stack height in tiers (default 2)"),
+      primary_colour: z.number().int().min(0).max(31).optional().describe("Primary building color 0..31"),
+      secondary_colour: z.number().int().min(0).max(31).optional().describe("Secondary building color 0..31"),
+      budget: z.number().int().min(500).max(120000).optional().describe("Max budget in tenths of currency"),
+    },
+    async (args) => callBridge("build_ride_building", args)
   );
 
   server.tool(

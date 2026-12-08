@@ -825,15 +825,20 @@ export function createSceneryHandlers(state: BridgeState) {
     },
 
     /**
-     * Build a complete custom architectural station house around a roller coaster, water ride,
-     * or transport ride station (multi-tier exterior walls + flush roof canopy), automatically
-     * keeping track entry/exit tunnels and entrance/exit booth doorways open!
+     * Build a complete enclosed architectural station depot around a roller coaster, water ride,
+     * or transport ride station (multi-tier exterior walls + front/back track portal headers +
+     * optional entrance/exit booth enclosure + flush roof canopy), automatically keeping track
+     * entry/exit portals and guest doorways cleanly open (and installing animated doors on dark
+     * rides when supported)! Houses ALL active stations if `station` is omitted.
      */
     async build_station_building(params: Record<string, unknown>) {
       state.requireWritable();
       const rideId = Math.trunc(requireNumber(params, "ride_id"));
       const explicitStation =
         typeof params.station === "number" ? clamp(Math.trunc(params.station), 0, 3) : null;
+      const encloseBooths = params.enclose_booths !== false;
+      const includePortalHeaders = params.portal_headers !== false;
+      const useTrackDoors = params.use_track_doors !== false;
       const ride = map.getRide(rideId);
       if (!ride) {
         throw new BridgeRpcError(JsonRpcErrorCode.InvalidParams, `Ride ${rideId} not found.`);
@@ -844,7 +849,7 @@ export function createSceneryHandlers(state: BridgeState) {
         typeof params.budget === "number"
           ? clamp(Math.trunc(params.budget), 500, 100_000)
           : noMoney
-            ? 20_000
+            ? 25_000
             : clamp(Math.floor(park.cash * 0.15), 500, 15_000);
       const budget = noMoney ? rawBudget : Math.max(0, Math.min(rawBudget, Math.max(0, park.cash - 3_000)));
       if (!noMoney && budget < 200) {
@@ -856,17 +861,17 @@ export function createSceneryHandlers(state: BridgeState) {
         };
       }
 
-      // Collect station track tiles for this ride & station
+      // Collect station track tiles grouped by station index (0..3) and ride entrance/exit booths
       interface StationTile {
         x: number;
         y: number;
         baseZ: number;
         clearanceZ: number;
         dir: number;
-        trackType: number;
+        station: number;
       }
-      const stationTiles: StationTile[] = [];
-      const boothTiles = new Set<string>();
+      const stationGroups = new Map<number, StationTile[]>();
+      const allBooths: Array<{ x: number; y: number; baseZ: number; station: number }> = [];
       for (let x = 1; x < map.size.x - 1; x++) {
         for (let y = 1; y < map.size.y - 1; y++) {
           const tile = map.getTile(x, y);
@@ -878,45 +883,421 @@ export function createSceneryHandlers(state: BridgeState) {
               el.ride === rideId &&
               (el.trackType === TrackElemType.BeginStation ||
                 el.trackType === TrackElemType.MiddleStation ||
-                el.trackType === TrackElemType.EndStation) &&
-              (explicitStation === null || (el.station ?? 0) === explicitStation)
+                el.trackType === TrackElemType.EndStation)
             ) {
-              stationTiles.push({
+              const stIdx = el.station ?? 0;
+              if (explicitStation !== null && stIdx !== explicitStation) continue;
+              const arr = stationGroups.get(stIdx) ?? [];
+              arr.push({
                 x,
                 y,
                 baseZ: el.baseZ,
                 clearanceZ: el.clearanceZ,
                 dir: el.direction & 3,
-                trackType: el.trackType,
+                station: stIdx,
               });
+              stationGroups.set(stIdx, arr);
             } else if (el.type === "entrance" && el.ride === rideId) {
-              boothTiles.add(`${x},${y}`);
+              allBooths.push({ x, y, baseZ: el.baseZ, station: el.station ?? 0 });
             }
           }
         }
       }
 
-      if (stationTiles.length === 0) {
+      if (stationGroups.size === 0) {
         return {
           ok: false,
-          error_message: `No station track tiles found for ride '${ride.name}' (ride_id=${rideId}${explicitStation !== null ? `, station=${explicitStation}` : ""}). Use build_themed_structure for flat rides or stalls.`,
+          error_message: `No station track tiles found for ride '${ride.name}' (ride_id=${rideId}${explicitStation !== null ? `, station=${explicitStation}` : ""}). Use build_ride_building for flat rides or mid-course track buildings.`,
           walls_placed: 0,
           roofs_placed: 0,
         };
       }
 
-      const minX = Math.min(...stationTiles.map((t) => t.x));
-      const maxX = Math.max(...stationTiles.map((t) => t.x));
-      const minY = Math.min(...stationTiles.map((t) => t.y));
-      const maxY = Math.max(...stationTiles.map((t) => t.y));
-      const baseZ = stationTiles[0].baseZ;
-      const maxTrackClearZ = Math.max(...stationTiles.map((t) => t.clearanceZ));
+      const allStationTiles = Array.from(stationGroups.values()).flat();
+      const overallMinX = Math.min(...allStationTiles.map((t) => t.x));
+      const overallMaxX = Math.max(...allStationTiles.map((t) => t.x));
+      const overallMinY = Math.min(...allStationTiles.map((t) => t.y));
+      const overallMaxY = Math.max(...allStationTiles.map((t) => t.y));
 
       const sceneryGroupFilter =
         typeof params.scenery_group === "string" && params.scenery_group.trim().length > 0
           ? params.scenery_group.trim().toLowerCase()
           : null;
 
+      const palette = selectArchitecturePalette(
+        overallMinX,
+        overallMinY,
+        overallMaxX,
+        overallMaxY,
+        sceneryGroupFilter,
+        typeof params.wall_object === "number" ? Math.trunc(params.wall_object) : null,
+        typeof params.roof_object === "number" ? Math.trunc(params.roof_object) : null,
+        "building"
+      );
+
+      if (palette.wallIndex === null) {
+        return {
+          ok: false,
+          error_message: "No researched wall scenery objects available in this scenario.",
+          walls_placed: 0,
+          roofs_placed: 0,
+        };
+      }
+
+      const primaryColour =
+        typeof params.primary_colour === "number" ? Math.trunc(params.primary_colour) : palette.primaryColour;
+      const secondaryColour =
+        typeof params.secondary_colour === "number" ? Math.trunc(params.secondary_colour) : palette.secondaryColour;
+      const requestedTiers =
+        typeof params.height_tiers === "number" ? clamp(Math.trunc(params.height_tiers), 1, 4) : 2;
+
+      let totalCost = 0;
+      let wallsPlaced = 0;
+      let roofsPlaced = 0;
+      let trackPortals = 0;
+      let pathDoorways = 0;
+      let trackDoorsPlaced = 0;
+      let highestRoofZ = 0;
+      let stationsHoused = 0;
+
+      for (const [stIdx, tiles] of Array.from(stationGroups.entries()).sort((a, b) => a[0] - b[0])) {
+        if (totalCost >= budget) break;
+        const footprint = new Set<string>(tiles.map((t) => `${t.x},${t.y}`));
+        const stBaseZ = Math.min(...tiles.map((t) => t.baseZ));
+
+        // Expand footprint cleanly to enclose entrance/exit booths + rectangular depot lobby tiles
+        if (encloseBooths) {
+          const matchingBooths = allBooths.filter((b) => {
+            if (b.station !== stIdx && stationGroups.size > 1) return false;
+            if (Math.abs(b.baseZ - stBaseZ) > 16) return false;
+            return tiles.some((st) => Math.abs(st.x - b.x) + Math.abs(st.y - b.y) === 1);
+          });
+          if (matchingBooths.length > 0) {
+            for (const b of matchingBooths) {
+              const bs = getSurfaceElement(b.x, b.y);
+              if (bs && bs.hasOwnership) {
+                footprint.add(`${b.x},${b.y}`);
+              }
+            }
+            // Fill the rectangular depot lobby between the station and its booths if owned & clear of other rides
+            let bMinX = Infinity;
+            let bMaxX = -Infinity;
+            let bMinY = Infinity;
+            let bMaxY = -Infinity;
+            for (const key of footprint) {
+              const [fx, fy] = key.split(",").map(Number);
+              if (fx < bMinX) bMinX = fx;
+              if (fx > bMaxX) bMaxX = fx;
+              if (fy < bMinY) bMinY = fy;
+              if (fy > bMaxY) bMaxY = fy;
+            }
+            if (bMaxX - bMinX <= 7 && bMaxY - bMinY <= 7) {
+              for (let x = bMinX; x <= bMaxX; x++) {
+                for (let y = bMinY; y <= bMaxY; y++) {
+                  const key = `${x},${y}`;
+                  if (footprint.has(key)) continue;
+                  const surf = getSurfaceElement(x, y);
+                  if (!surf || !surf.hasOwnership || surf.waterHeight > surf.baseZ) continue;
+                  if (tileHasOtherRide(x, y, rideId)) continue;
+                  footprint.add(key);
+                }
+              }
+            }
+          }
+        }
+
+        const shell = await buildEnclosedShell({
+          footprint,
+          rideId,
+          palette,
+          primaryColour,
+          secondaryColour,
+          requestedTiers,
+          budget: Math.max(0, budget - totalCost),
+          includePortalHeaders,
+          useTrackDoors,
+          roofDir: tiles[0].dir,
+          floorOverrideZ: stBaseZ,
+        });
+        wallsPlaced += shell.wallsPlaced;
+        roofsPlaced += shell.roofsPlaced;
+        trackPortals += shell.trackPortals;
+        pathDoorways += shell.pathDoorways;
+        trackDoorsPlaced += shell.trackDoorsPlaced;
+        totalCost += shell.totalCost;
+        if (shell.roofZ > highestRoofZ) highestRoofZ = shell.roofZ;
+        if (shell.wallsPlaced > 0 || shell.roofsPlaced > 0) stationsHoused++;
+      }
+
+      const ok = wallsPlaced > 0 || roofsPlaced > 0;
+      state.recordActivity({
+        method: "build_station_building",
+        summary: `Station depot on ${ride.name}: ${stationsHoused} station(s), ${wallsPlaced} walls, ${roofsPlaced} roofs, ${trackPortals} portals (${palette.detectedBiome}, cost=${totalCost})`,
+        ok,
+        tile_x: Math.floor((overallMinX + overallMaxX) / 2),
+        tile_y: Math.floor((overallMinY + overallMaxY) / 2),
+        z: allStationTiles[0].baseZ,
+      });
+
+      return {
+        ok,
+        ride_id: rideId,
+        ride_name: ride.name,
+        stations_housed: stationsHoused,
+        booths_enclosed: encloseBooths,
+        detected_biome: palette.detectedBiome,
+        wall_object: palette.wallIndex,
+        wall_name: palette.wallName,
+        roof_object: palette.roofIndex,
+        roof_name: palette.roofName,
+        walls_placed: wallsPlaced,
+        roofs_placed: roofsPlaced,
+        track_portals_created: trackPortals,
+        track_doors_placed: trackDoorsPlaced,
+        path_doorways_created: pathDoorways,
+        roof_z: highestRoofZ,
+        total_cost: totalCost,
+      };
+    },
+
+    /**
+     * Build a complete enclosed themed building that a ride GOES THROUGH or OPERATES INSIDE:
+     * - `mode="track_passthrough"` (default for tracked rides): wraps a contiguous track section
+     *   in a multi-tier walled & roofed show building / barn / castle / temple / tunnel house,
+     *   auto-detecting every track entry/exit portal (leaving open mouths + solid header walls
+     *   above, foundation walls below elevated tracks, and animated doors on dark rides!).
+     * - `mode="station_hall"`: builds a grand continuous hall enclosing the station, booths, AND
+     *   the first 2–4 launch/departure track tiles so the ride starts inside and bursts out!
+     * - `mode="flat_ride"` (default for flat rides): encloses an entire flat ride (Carousel,
+     *   Twister, Dodgems, Haunted House, Motion Simulator, etc.) + booths inside an indoor hall!
+     * Omit `x1,y1,x2,y2` to auto-select the best non-overlapping section of the ride.
+     */
+    async build_ride_building(params: Record<string, unknown>) {
+      state.requireWritable();
+      const rideId = Math.trunc(requireNumber(params, "ride_id"));
+      const ride = map.getRide(rideId);
+      if (!ride) {
+        throw new BridgeRpcError(JsonRpcErrorCode.InvalidParams, `Ride ${rideId} not found.`);
+      }
+
+      const noMoney = park.getFlag("noMoney");
+      const rawBudget =
+        typeof params.budget === "number"
+          ? clamp(Math.trunc(params.budget), 500, 120_000)
+          : noMoney
+            ? 35_000
+            : clamp(Math.floor(park.cash * 0.18), 800, 20_000);
+      const budget = noMoney ? rawBudget : Math.max(0, Math.min(rawBudget, Math.max(0, park.cash - 3_000)));
+      if (!noMoney && budget < 300) {
+        return {
+          ok: false,
+          error_message: `Skipping ride building to protect $300 operating reserve (cash=$${(park.cash / 10).toFixed(2)}).`,
+          walls_placed: 0,
+          roofs_placed: 0,
+        };
+      }
+
+      // Scan all track tiles and entrance/exit booths belonging to this ride
+      interface RideTrackTile {
+        x: number;
+        y: number;
+        baseZ: number;
+        clearanceZ: number;
+        dir: number;
+        isStation: boolean;
+        station: number;
+        trackType: number;
+      }
+      const trackTiles: RideTrackTile[] = [];
+      const boothTiles: Array<{ x: number; y: number; baseZ: number; station: number }> = [];
+      const trackTileMap = new Map<string, RideTrackTile[]>();
+
+      for (let x = 1; x < map.size.x - 1; x++) {
+        for (let y = 1; y < map.size.y - 1; y++) {
+          const tile = map.getTile(x, y);
+          for (let i = 0; i < tile.numElements; i++) {
+            const el = tile.getElement(i);
+            if (el.isGhost) continue;
+            if (el.type === "track" && el.ride === rideId) {
+              const isStation =
+                el.trackType === TrackElemType.BeginStation ||
+                el.trackType === TrackElemType.MiddleStation ||
+                el.trackType === TrackElemType.EndStation;
+              const rec: RideTrackTile = {
+                x,
+                y,
+                baseZ: el.baseZ,
+                clearanceZ: el.clearanceZ,
+                dir: el.direction & 3,
+                isStation,
+                station: el.station ?? 0,
+                trackType: el.trackType,
+              };
+              trackTiles.push(rec);
+              const key = `${x},${y}`;
+              const arr = trackTileMap.get(key) ?? [];
+              arr.push(rec);
+              trackTileMap.set(key, arr);
+            } else if (el.type === "entrance" && el.ride === rideId) {
+              boothTiles.push({ x, y, baseZ: el.baseZ, station: el.station ?? 0 });
+            }
+          }
+        }
+      }
+
+      if (trackTiles.length === 0) {
+        return {
+          ok: false,
+          error_message: `No track or ride tiles found for ride '${ride.name}' (ride_id=${rideId}).`,
+          walls_placed: 0,
+          roofs_placed: 0,
+        };
+      }
+
+      const hasStations = trackTiles.some((t) => t.isStation);
+      const nonStationTiles = trackTiles.filter((t) => !t.isStation);
+      const rawMode = typeof params.mode === "string" ? params.mode.trim().toLowerCase() : "auto";
+      const resolvedMode: "track_passthrough" | "station_hall" | "flat_ride" =
+        rawMode === "flat_ride" || (!hasStations && rawMode === "auto")
+          ? "flat_ride"
+          : rawMode === "station_hall" || (rawMode === "auto" && nonStationTiles.length < 3)
+            ? "station_hall"
+            : "track_passthrough";
+
+      const hasExplicitBox =
+        typeof params.x1 === "number" &&
+        typeof params.y1 === "number" &&
+        typeof params.x2 === "number" &&
+        typeof params.y2 === "number";
+
+      const footprint = new Set<string>();
+      let minX = 0;
+      let minY = 0;
+      let maxX = 0;
+      let maxY = 0;
+      let roofDir = trackTiles[0].dir;
+      let floorOverrideZ: number | undefined;
+
+      if (hasExplicitBox) {
+        const x1 = Math.trunc(params.x1 as number);
+        const y1 = Math.trunc(params.y1 as number);
+        const x2 = Math.trunc(params.x2 as number);
+        const y2 = Math.trunc(params.y2 as number);
+        minX = clamp(Math.min(x1, x2), 1, map.size.x - 2);
+        minY = clamp(Math.min(y1, y2), 1, map.size.y - 2);
+        maxX = clamp(Math.min(Math.max(x1, x2), minX + 7), minX, map.size.x - 2);
+        maxY = clamp(Math.min(Math.max(y1, y2), minY + 7), minY, map.size.y - 2);
+        for (let x = minX; x <= maxX; x++) {
+          for (let y = minY; y <= maxY; y++) {
+            const s = getSurfaceElement(x, y);
+            if (s && s.hasOwnership) footprint.add(`${x},${y}`);
+          }
+        }
+      } else if (resolvedMode === "flat_ride") {
+        // Enclose entire flat ride + its entrance/exit booths
+        const allCoords = [...trackTiles, ...boothTiles];
+        minX = clamp(Math.min(...allCoords.map((t) => t.x)), 1, map.size.x - 2);
+        maxX = clamp(Math.max(...allCoords.map((t) => t.x)), 1, map.size.x - 2);
+        minY = clamp(Math.min(...allCoords.map((t) => t.y)), 1, map.size.y - 2);
+        maxY = clamp(Math.max(...allCoords.map((t) => t.y)), 1, map.size.y - 2);
+        if (maxX - minX > 7) maxX = minX + 7;
+        if (maxY - minY > 7) maxY = minY + 7;
+        for (let x = minX; x <= maxX; x++) {
+          for (let y = minY; y <= maxY; y++) {
+            const s = getSurfaceElement(x, y);
+            if (s && s.hasOwnership && !tileHasOtherRide(x, y, rideId)) {
+              footprint.add(`${x},${y}`);
+            }
+          }
+        }
+        floorOverrideZ = Math.min(...trackTiles.map((t) => t.baseZ));
+      } else if (resolvedMode === "station_hall") {
+        // Enclose station 0 (or requested station) + booths + first 2-4 departure track tiles!
+        const targetStation = typeof params.station === "number" ? clamp(Math.trunc(params.station), 0, 3) : 0;
+        const stTiles = trackTiles.filter((t) => t.isStation && t.station === targetStation);
+        const seedTiles = stTiles.length > 0 ? stTiles : trackTiles.filter((t) => t.isStation);
+        const stBaseZ = Math.min(...seedTiles.map((t) => t.baseZ));
+        roofDir = seedTiles[0]?.dir ?? 0;
+
+        const included: Array<{ x: number; y: number }> = seedTiles.map((t) => ({ x: t.x, y: t.y }));
+        // Include adjacent booths
+        for (const b of boothTiles) {
+          if (seedTiles.some((st) => Math.abs(st.x - b.x) + Math.abs(st.y - b.y) === 1)) {
+            included.push({ x: b.x, y: b.y });
+          }
+        }
+        // Walk forward up to 3 departure track tiles from EndStation (and 1 arrival tile behind BeginStation)
+        const endTile = seedTiles.find((t) => t.trackType === TrackElemType.EndStation) ?? seedTiles[seedTiles.length - 1];
+        if (endTile) {
+          let cx = endTile.x;
+          let cy = endTile.y;
+          let curDir = endTile.dir;
+          for (let step = 0; step < 3; step++) {
+            const nx = cx + DirectionDelta[curDir].dx;
+            const ny = cy + DirectionDelta[curDir].dy;
+            const nextArr = trackTileMap.get(`${nx},${ny}`);
+            const nextTrack = nextArr?.find((t) => !t.isStation && Math.abs(t.baseZ - stBaseZ) <= 32);
+            if (!nextTrack) break;
+            included.push({ x: nx, y: ny });
+            cx = nx;
+            cy = ny;
+            curDir = nextTrack.dir;
+          }
+        }
+        minX = clamp(Math.min(...included.map((t) => t.x)), 1, map.size.x - 2);
+        maxX = clamp(Math.max(...included.map((t) => t.x)), 1, map.size.x - 2);
+        minY = clamp(Math.min(...included.map((t) => t.y)), 1, map.size.y - 2);
+        maxY = clamp(Math.max(...included.map((t) => t.y)), 1, map.size.y - 2);
+        if (maxX - minX > 7) maxX = minX + 7;
+        if (maxY - minY > 7) maxY = minY + 7;
+        for (let x = minX; x <= maxX; x++) {
+          for (let y = minY; y <= maxY; y++) {
+            const s = getSurfaceElement(x, y);
+            if (s && s.hasOwnership && !tileHasOtherRide(x, y, rideId)) {
+              footprint.add(`${x},${y}`);
+            }
+          }
+        }
+        floorOverrideZ = stBaseZ;
+      } else {
+        // Auto-select the best non-overlapping mid-course track pass-through section!
+        const boxW = typeof params.width === "number" ? clamp(Math.trunc(params.width), 2, 7) : 4;
+        const boxH = typeof params.height === "number" ? clamp(Math.trunc(params.height), 2, 7) : 4;
+        const bestBox = findBestTrackPassthroughBox(rideId, nonStationTiles, trackTileMap, boxW, boxH);
+        if (!bestBox) {
+          return {
+            ok: false,
+            error_message: `Could not find a suitable owned pass-through track section on '${ride.name}' (ride_id=${rideId}). Pass explicit x1,y1,x2,y2 or use mode="station_hall".`,
+            walls_placed: 0,
+            roofs_placed: 0,
+          };
+        }
+        minX = bestBox.minX;
+        minY = bestBox.minY;
+        maxX = bestBox.maxX;
+        maxY = bestBox.maxY;
+        roofDir = bestBox.dir;
+        for (let x = minX; x <= maxX; x++) {
+          for (let y = minY; y <= maxY; y++) {
+            const s = getSurfaceElement(x, y);
+            if (s && s.hasOwnership) footprint.add(`${x},${y}`);
+          }
+        }
+      }
+
+      if (footprint.size === 0) {
+        return {
+          ok: false,
+          error_message: `Selected building footprint (${minX},${minY})-(${maxX},${maxY}) has no owned tiles.`,
+          walls_placed: 0,
+          roofs_placed: 0,
+        };
+      }
+
+      const sceneryGroupFilter =
+        typeof params.scenery_group === "string" && params.scenery_group.trim().length > 0
+          ? params.scenery_group.trim().toLowerCase()
+          : null;
       const palette = selectArchitecturePalette(
         minX,
         minY,
@@ -942,156 +1323,52 @@ export function createSceneryHandlers(state: BridgeState) {
       const secondaryColour =
         typeof params.secondary_colour === "number" ? Math.trunc(params.secondary_colour) : palette.secondaryColour;
       const requestedTiers =
-        typeof params.height_tiers === "number" ? clamp(Math.trunc(params.height_tiers), 1, 4) : 2;
+        typeof params.height_tiers === "number" ? clamp(Math.trunc(params.height_tiers), 1, 5) : 2;
+      const useTrackDoors = params.use_track_doors !== false;
 
-      const stationSet = new Set(stationTiles.map((t) => `${t.x},${t.y}`));
-      let totalCost = 0;
-      let wallsPlaced = 0;
-      let roofsPlaced = 0;
-      let detectedWallStepZ = 16;
-      let highestWallTopZ = baseZ;
+      const shell = await buildEnclosedShell({
+        footprint,
+        rideId,
+        palette,
+        primaryColour,
+        secondaryColour,
+        requestedTiers,
+        budget,
+        includePortalHeaders: true,
+        useTrackDoors,
+        roofDir,
+        floorOverrideZ,
+      });
 
-      // Place exterior side walls on both flanks of every targeted station tile (using each tile's own baseZ
-      // so multi-station transport rides at different elevations all get crisp walls & roofs!)
-      for (const st of stationTiles) {
-        const sideEdges = [(st.dir + 1) & 3, (st.dir + 3) & 3];
-        let tileWallTopZ = st.baseZ;
-        for (const edge of sideEdges) {
-          const nx = st.x + DirectionDelta[edge].dx;
-          const ny = st.y + DirectionDelta[edge].dy;
-          if (stationSet.has(`${nx},${ny}`)) continue;
-          const hasBoothOnSide = boothTiles.has(`${nx},${ny}`);
-
-          let curZ = st.baseZ;
-          for (let tier = 0; tier < requestedTiers && totalCost < budget; tier++) {
-            // Skip ground-level wall across a booth doorway so guests walk straight into the station
-            if (tier === 0 && hasBoothOnSide) {
-              curZ += detectedWallStepZ;
-              continue;
-            }
-            const w = tileToWorld(st.x, st.y);
-            let res = await executeActionAsync("wallplace", {
-              x: w.x,
-              y: w.y,
-              z: curZ,
-              object: palette.wallIndex,
-              edge,
-              primaryColour,
-              secondaryColour,
-              tertiaryColour: 0,
-            });
-            let placedAtX = st.x;
-            let placedAtY = st.y;
-            let placedEdge = edge;
-            // Fallback for wide station tracks (e.g. Miniature Railway): place on exterior face of neighbor tile!
-            if (!res.ok && !hasBoothOnSide && nx >= 1 && ny >= 1 && nx < map.size.x - 1 && ny < map.size.y - 1) {
-              const nw = tileToWorld(nx, ny);
-              const oppEdge = (edge + 2) & 3;
-              const altRes = await executeActionAsync("wallplace", {
-                x: nw.x,
-                y: nw.y,
-                z: curZ,
-                object: palette.wallIndex,
-                edge: oppEdge,
-                primaryColour,
-                secondaryColour,
-                tertiaryColour: 0,
-              });
-              if (altRes.ok) {
-                res = altRes;
-                placedAtX = nx;
-                placedAtY = ny;
-                placedEdge = oppEdge;
-              }
-            }
-            if (res.ok) {
-              wallsPlaced++;
-              totalCost += res.cost ?? 0;
-              const clearZ = findPlacedWallClearanceZ(placedAtX, placedAtY, curZ, placedEdge);
-              if (clearZ > curZ) {
-                detectedWallStepZ = clearZ - curZ;
-                if (clearZ > tileWallTopZ) tileWallTopZ = clearZ;
-                if (clearZ > highestWallTopZ) highestWallTopZ = clearZ;
-                curZ = clearZ;
-              } else {
-                curZ += detectedWallStepZ;
-                if (curZ > tileWallTopZ) tileWallTopZ = curZ;
-                if (curZ > highestWallTopZ) highestWallTopZ = curZ;
-              }
-            } else {
-              curZ += detectedWallStepZ;
-            }
-            // Keep stacking if we haven't reached track clearance height yet
-            if (tier === requestedTiers - 1 && curZ < st.clearanceZ && requestedTiers < 4) {
-              const extraW = tileToWorld(placedAtX, placedAtY);
-              const extraRes = await executeActionAsync("wallplace", {
-                x: extraW.x,
-                y: extraW.y,
-                z: curZ,
-                object: palette.wallIndex,
-                edge: placedEdge,
-                primaryColour,
-                secondaryColour,
-                tertiaryColour: 0,
-              });
-              if (extraRes.ok) {
-                wallsPlaced++;
-                totalCost += extraRes.cost ?? 0;
-                const clearZ = findPlacedWallClearanceZ(placedAtX, placedAtY, curZ, placedEdge);
-                if (clearZ > tileWallTopZ) tileWallTopZ = clearZ;
-                if (clearZ > highestWallTopZ) highestWallTopZ = clearZ;
-              }
-            }
-          }
-        }
-
-        // Cap this station tile with matching roof at or above its own track clearance Z
-        if (palette.roofIndex !== null && totalCost < budget) {
-          const tileRoofZ = Math.max(tileWallTopZ, st.clearanceZ);
-          const w = tileToWorld(st.x, st.y);
-          const res = await executeActionAsync("smallsceneryplace", {
-            x: w.x,
-            y: w.y,
-            z: tileRoofZ,
-            direction: st.dir,
-            object: palette.roofIndex,
-            quadrant: 0,
-            primaryColour,
-            secondaryColour,
-            tertiaryColour: 0,
-          });
-          if (res.ok) {
-            roofsPlaced++;
-            totalCost += res.cost ?? 0;
-          }
-        }
-      }
-
-      const roofZ = Math.max(highestWallTopZ, maxTrackClearZ);
-
-      const ok = wallsPlaced > 0 || roofsPlaced > 0;
+      const ok = shell.wallsPlaced > 0 || shell.roofsPlaced > 0;
       state.recordActivity({
-        method: "build_station_building",
-        summary: `Station house on ${ride.name}: ${wallsPlaced} walls, ${roofsPlaced} roofs (${palette.detectedBiome}, cost=${totalCost})`,
+        method: "build_ride_building",
+        summary: `Ride building (${resolvedMode}) on ${ride.name} (${minX},${minY})-(${maxX},${maxY}): ${shell.wallsPlaced} walls, ${shell.roofsPlaced} roofs, ${shell.trackPortals} portals (${palette.detectedBiome}, cost=${shell.totalCost})`,
         ok,
         tile_x: Math.floor((minX + maxX) / 2),
         tile_y: Math.floor((minY + maxY) / 2),
-        z: baseZ,
+        z: shell.roofZ,
       });
 
       return {
         ok,
         ride_id: rideId,
         ride_name: ride.name,
+        building_mode: resolvedMode,
+        bounds: { min_x: minX, min_y: minY, max_x: maxX, max_y: maxY },
         detected_biome: palette.detectedBiome,
         wall_object: palette.wallIndex,
         wall_name: palette.wallName,
         roof_object: palette.roofIndex,
         roof_name: palette.roofName,
-        walls_placed: wallsPlaced,
-        roofs_placed: roofsPlaced,
-        roof_z: roofZ,
-        total_cost: totalCost,
+        door_name: palette.doorName,
+        walls_placed: shell.wallsPlaced,
+        roofs_placed: shell.roofsPlaced,
+        track_portals_created: shell.trackPortals,
+        track_doors_placed: shell.trackDoorsPlaced,
+        path_doorways_created: shell.pathDoorways,
+        roof_z: shell.roofZ,
+        total_cost: shell.totalCost,
       };
     },
 
@@ -1641,12 +1918,13 @@ export function createSceneryHandlers(state: BridgeState) {
 
       // Select up to 3 (or 4) complementary researched stalls (Food, Drink, Restroom, Info/Dessert/Souvenir)
       const stallPicks = pickComplementaryStalls();
-      const stallSlots: Array<{ x: number; y: number; dir: number; backEdge: number; side: "N" | "E" | "S" | "W" }> = [
+      const allStallSlots: Array<{ x: number; y: number; dir: number; backEdge: number; side: "N" | "E" | "S" | "W" }> = [
         { x: x0 + 2, y: y0, dir: 1, backEdge: 3, side: "N" },
         { x: x0 + 4, y: y0 + 2, dir: 0, backEdge: 2, side: "E" },
         { x: x0 + 2, y: y0 + 4, dir: 3, backEdge: 1, side: "S" },
         { x: x0, y: y0 + 2, dir: 2, backEdge: 0, side: "W" },
-      ].filter((s) => s.side !== usedConnectorSide);
+      ];
+      const stallSlots = allStallSlots.filter((s) => s.side !== usedConnectorSide);
 
       const stallsBuilt: Array<{ ride_id: number; name: string; tile_x: number; tile_y: number }> = [];
       const addRoofs = params.add_roofs !== false;
@@ -2351,6 +2629,539 @@ function getMaxElementClearanceZ(tx: number, ty: number, fallbackZ: number): num
   return maxZ;
 }
 
+interface ArchitecturePalette {
+  detectedBiome: "desert" | "snow" | "temperate";
+  wallIndex: number | null;
+  wallName: string | null;
+  doorIndex: number | null;
+  doorName: string | null;
+  roofIndex: number | null;
+  roofName: string | null;
+  focalIndex: number | null;
+  primaryColour: number;
+  secondaryColour: number;
+}
+
+interface PortalBand {
+  lowZ: number;
+  highZ: number;
+  kind: "track" | "path" | "booth";
+  trackZ?: number;
+}
+
+function tileHasOtherRide(tx: number, ty: number, ownRideId: number): boolean {
+  if (tx < 1 || ty < 1 || tx >= map.size.x - 1 || ty >= map.size.y - 1) return true;
+  const tile = map.getTile(tx, ty);
+  for (let i = 0; i < tile.numElements; i++) {
+    const el = tile.getElement(i);
+    if (el.isGhost) continue;
+    if ((el.type === "track" || el.type === "entrance") && el.ride !== ownRideId) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function tileHasAnyWall(tx: number, ty: number): boolean {
+  if (tx < 1 || ty < 1 || tx >= map.size.x - 1 || ty >= map.size.y - 1) return false;
+  const tile = map.getTile(tx, ty);
+  for (let i = 0; i < tile.numElements; i++) {
+    const el = tile.getElement(i);
+    if (!el.isGhost && el.type === "wall") return true;
+  }
+  return false;
+}
+
+function detectBoundaryPortals(
+  tx: number,
+  ty: number,
+  edge: number,
+  nx: number,
+  ny: number,
+  targetRideId: number
+): PortalBand[] {
+  const bands: PortalBand[] = [];
+  const tile = map.getTile(tx, ty);
+  const neighborInBounds = nx >= 0 && ny >= 0 && nx < map.size.x && ny < map.size.y;
+  const nTile = neighborInBounds ? map.getTile(nx, ny) : null;
+
+  const innerTracks: TrackElement[] = [];
+  const innerPaths: FootpathElement[] = [];
+  const innerEntrances: EntranceElement[] = [];
+  for (let i = 0; i < tile.numElements; i++) {
+    const el = tile.getElement(i);
+    if (el.isGhost) continue;
+    if (el.type === "track") innerTracks.push(el);
+    else if (el.type === "footpath") innerPaths.push(el);
+    else if (el.type === "entrance") innerEntrances.push(el);
+  }
+
+  const outerTracks: TrackElement[] = [];
+  const outerPaths: FootpathElement[] = [];
+  const outerEntrances: EntranceElement[] = [];
+  if (nTile) {
+    for (let i = 0; i < nTile.numElements; i++) {
+      const el = nTile.getElement(i);
+      if (el.isGhost) continue;
+      if (el.type === "track") outerTracks.push(el);
+      else if (el.type === "footpath") outerPaths.push(el);
+      else if (el.type === "entrance") outerEntrances.push(el);
+    }
+  }
+
+  // 1. Track portals: track continues across boundary edge (same ride within slope tolerance) or station ends
+  for (const tA of innerTracks) {
+    let matchedOuter = false;
+    for (const tB of outerTracks) {
+      if (tA.ride === tB.ride && Math.abs(tA.baseZ - tB.baseZ) <= 32) {
+        bands.push({
+          lowZ: Math.min(tA.baseZ, tB.baseZ),
+          highZ: Math.max(tA.clearanceZ, tB.clearanceZ),
+          kind: "track",
+          trackZ: tA.baseZ,
+        });
+        matchedOuter = true;
+      }
+    }
+    if (!matchedOuter && tA.ride === targetRideId) {
+      const isBeginBack =
+        tA.trackType === TrackElemType.BeginStation && ((tA.direction + 2) & 3) === edge;
+      const isEndFront =
+        tA.trackType === TrackElemType.EndStation && (tA.direction & 3) === edge;
+      if (isBeginBack || isEndFront) {
+        bands.push({
+          lowZ: tA.baseZ,
+          highZ: tA.clearanceZ,
+          kind: "track",
+          trackZ: tA.baseZ,
+        });
+      }
+    }
+  }
+
+  // 2. Booth doorways: entrance/exit booth opening onto exterior path (or exterior booth opening into station)
+  for (const ent of innerEntrances) {
+    const doorwayEdge = (ent.direction + 2) & 3;
+    const neighborHasPath = outerPaths.some((p) => Math.abs(p.baseZ - ent.baseZ) <= 16);
+    if (doorwayEdge === edge || neighborHasPath) {
+      bands.push({
+        lowZ: ent.baseZ,
+        highZ: Math.max(ent.clearanceZ, ent.baseZ + 32),
+        kind: "booth",
+      });
+    }
+  }
+  for (const oEnt of outerEntrances) {
+    if (oEnt.ride === targetRideId && (oEnt.direction & 3) === edge) {
+      bands.push({
+        lowZ: oEnt.baseZ,
+        highZ: Math.max(oEnt.clearanceZ, oEnt.baseZ + 32),
+        kind: "booth",
+      });
+    }
+  }
+
+  // 3. Footpath crossings: path continues across perimeter edge
+  for (const pA of innerPaths) {
+    const crossesToPath = outerPaths.some((pB) => Math.abs(pA.baseZ - pB.baseZ) <= 16);
+    const crossesToBooth = outerEntrances.some((eB) => Math.abs(pA.baseZ - eB.baseZ) <= 16);
+    if (crossesToPath || crossesToBooth || (pA.edges & (1 << edge)) !== 0) {
+      bands.push({
+        lowZ: pA.baseZ,
+        highZ: Math.max(pA.clearanceZ, pA.baseZ + 32),
+        kind: "path",
+      });
+    }
+  }
+
+  return bands;
+}
+
+async function placeWallWithFallback(
+  tx: number,
+  ty: number,
+  z: number,
+  edge: number,
+  wallObject: number,
+  primaryColour: number,
+  secondaryColour: number,
+  allowNeighborFallback: boolean
+): Promise<{ ok: boolean; cost: number; clearanceZ: number }> {
+  const w = tileToWorld(tx, ty);
+  const res = await executeActionAsync("wallplace", {
+    x: w.x,
+    y: w.y,
+    z,
+    object: wallObject,
+    edge,
+    primaryColour,
+    secondaryColour,
+    tertiaryColour: 0,
+  });
+  if (res.ok) {
+    const cz = findPlacedWallClearanceZ(tx, ty, z, edge);
+    return { ok: true, cost: res.cost ?? 0, clearanceZ: cz };
+  }
+
+  if (allowNeighborFallback) {
+    const nx = tx + DirectionDelta[edge].dx;
+    const ny = ty + DirectionDelta[edge].dy;
+    const nSurf = getSurfaceElement(nx, ny);
+    if (nSurf && nSurf.hasOwnership && nx >= 1 && ny >= 1 && nx < map.size.x - 1 && ny < map.size.y - 1) {
+      const nw = tileToWorld(nx, ny);
+      const oppEdge = (edge + 2) & 3;
+      const altRes = await executeActionAsync("wallplace", {
+        x: nw.x,
+        y: nw.y,
+        z,
+        object: wallObject,
+        edge: oppEdge,
+        primaryColour,
+        secondaryColour,
+        tertiaryColour: 0,
+      });
+      if (altRes.ok) {
+        const cz = findPlacedWallClearanceZ(nx, ny, z, oppEdge);
+        return { ok: true, cost: altRes.cost ?? 0, clearanceZ: cz };
+      }
+    }
+  }
+
+  return { ok: false, cost: 0, clearanceZ: z + 16 };
+}
+
+async function buildEnclosedShell(opts: {
+  footprint: Set<string>;
+  rideId: number;
+  palette: ArchitecturePalette;
+  primaryColour: number;
+  secondaryColour: number;
+  requestedTiers: number;
+  budget: number;
+  includePortalHeaders: boolean;
+  useTrackDoors: boolean;
+  roofDir: number;
+  floorOverrideZ?: number;
+}): Promise<{
+  wallsPlaced: number;
+  roofsPlaced: number;
+  trackPortals: number;
+  trackDoorsPlaced: number;
+  pathDoorways: number;
+  roofZ: number;
+  totalCost: number;
+}> {
+  const {
+    footprint,
+    rideId,
+    palette,
+    primaryColour,
+    secondaryColour,
+    requestedTiers,
+    budget,
+    includePortalHeaders,
+    useTrackDoors,
+    roofDir,
+    floorOverrideZ,
+  } = opts;
+
+  if (palette.wallIndex === null || footprint.size === 0 || budget <= 0) {
+    return { wallsPlaced: 0, roofsPlaced: 0, trackPortals: 0, trackDoorsPlaced: 0, pathDoorways: 0, roofZ: 0, totalCost: 0 };
+  }
+
+  interface PerimeterEdgeInfo {
+    x: number;
+    y: number;
+    edge: number;
+    nx: number;
+    ny: number;
+    groundZ: number;
+    portals: PortalBand[];
+  }
+
+  const coords: Array<{ x: number; y: number; floorZ: number }> = [];
+  const perimeterEdges: PerimeterEdgeInfo[] = [];
+  let minFloorZ = Infinity;
+  let maxElementClearZ = 0;
+  let maxPortalHighZ = 0;
+  let trackPortals = 0;
+  let pathDoorways = 0;
+
+  for (const key of footprint) {
+    const [x, y] = key.split(",").map(Number);
+    const surf = getSurfaceElement(x, y);
+    if (!surf || !surf.hasOwnership) continue;
+    const rawGround = Math.max(surf.baseZ, surf.waterHeight);
+    const floorZ = floorOverrideZ !== undefined ? Math.max(rawGround, floorOverrideZ) : rawGround;
+    coords.push({ x, y, floorZ });
+    if (floorZ < minFloorZ) minFloorZ = floorZ;
+
+    const obsClear = getMaxElementClearanceZ(x, y, floorZ);
+    if (obsClear > maxElementClearZ) maxElementClearZ = obsClear;
+
+    for (let edge = 0; edge < 4; edge++) {
+      const nx = x + DirectionDelta[edge].dx;
+      const ny = y + DirectionDelta[edge].dy;
+      if (footprint.has(`${nx},${ny}`)) continue;
+      const portals = detectBoundaryPortals(x, y, edge, nx, ny, rideId);
+      for (const p of portals) {
+        if (p.highZ > maxPortalHighZ) maxPortalHighZ = p.highZ;
+        if (p.kind === "track") trackPortals++;
+        else pathDoorways++;
+      }
+      perimeterEdges.push({ x, y, edge, nx, ny, groundZ: floorZ, portals });
+    }
+  }
+
+  if (coords.length === 0 || !Number.isFinite(minFloorZ)) {
+    return { wallsPlaced: 0, roofsPlaced: 0, trackPortals: 0, trackDoorsPlaced: 0, pathDoorways: 0, roofZ: 0, totalCost: 0 };
+  }
+
+  let totalCost = 0;
+  let wallsPlaced = 0;
+  let roofsPlaced = 0;
+  let trackDoorsPlaced = 0;
+  let wallStepZ = 16;
+
+  // Probe true wall height by placing the very first solid perimeter wall (if available)
+  const sortedEdges = [
+    ...perimeterEdges.filter((e) => e.portals.length === 0),
+    ...perimeterEdges.filter((e) => e.portals.length > 0),
+  ];
+  const alreadyPlacedFirst = new Set<string>();
+  for (const pe of sortedEdges) {
+    if (pe.portals.length > 0 || totalCost >= budget) break;
+    const probe = await placeWallWithFallback(
+      pe.x,
+      pe.y,
+      pe.groundZ,
+      pe.edge,
+      palette.wallIndex,
+      primaryColour,
+      secondaryColour,
+      true
+    );
+    if (probe.ok) {
+      wallsPlaced++;
+      totalCost += probe.cost;
+      if (probe.clearanceZ > pe.groundZ) {
+        wallStepZ = probe.clearanceZ - pe.groundZ;
+      }
+      alreadyPlacedFirst.add(`${pe.x},${pe.y},${pe.edge}`);
+      break;
+    }
+  }
+
+  // Compute uniform building roofline flush with wall tiers, clearing all tracks/booths AND fitting header courses above portals!
+  const headerAllowance = includePortalHeaders && maxPortalHighZ > 0 ? maxPortalHighZ + wallStepZ : 0;
+  const rawTargetRoofZ = Math.max(
+    maxElementClearZ,
+    minFloorZ + requestedTiers * wallStepZ,
+    headerAllowance
+  );
+  const roofSteps = Math.max(1, Math.ceil((rawTargetRoofZ - minFloorZ) / wallStepZ));
+  const roofZ = minFloorZ + roofSteps * wallStepZ;
+
+  // Build every perimeter wall column cleanly from groundZ up to roofZ, skipping portal openings!
+  for (const pe of sortedEdges) {
+    if (totalCost >= budget) break;
+    const edgeKey = `${pe.x},${pe.y},${pe.edge}`;
+
+    // Optional animated swinging track door on dark rides / car rides when supported by OpenRCT2!
+    if (useTrackDoors && palette.doorIndex !== null && pe.portals.length > 0 && totalCost < budget) {
+      for (const p of pe.portals) {
+        if (p.kind !== "track" || p.trackZ === undefined) continue;
+        const w = tileToWorld(pe.x, pe.y);
+        const dRes = await executeActionAsync("wallplace", {
+          x: w.x,
+          y: w.y,
+          z: p.trackZ,
+          object: palette.doorIndex,
+          edge: pe.edge,
+          primaryColour,
+          secondaryColour,
+          tertiaryColour: 0,
+        });
+        if (dRes.ok) {
+          trackDoorsPlaced++;
+          wallsPlaced++;
+          totalCost += dRes.cost ?? 0;
+        }
+      }
+    }
+
+    const startZ = alreadyPlacedFirst.has(edgeKey) ? pe.groundZ + wallStepZ : pe.groundZ;
+    // Stack wall courses from ground up to roofZ
+    let curZ = startZ;
+    let safety = 0;
+    while (curZ < roofZ && totalCost < budget && safety < 12) {
+      safety++;
+      const topZ = curZ + wallStepZ;
+      // Check whether [curZ, topZ) intersects any portal/doorway opening band
+      const blockingPortal = pe.portals.find((p) => curZ < p.highZ && topZ > p.lowZ);
+      if (blockingPortal) {
+        // Jump cleanly to the top of the portal opening to place the header wall above it!
+        if (curZ < blockingPortal.highZ) {
+          curZ = blockingPortal.highZ;
+          continue;
+        }
+        curZ += wallStepZ;
+        continue;
+      }
+
+      // If this final course would poke above roofZ (e.g., after jumping over a non-aligned portal top),
+      // align it flush beneath roofZ if it doesn't dip into any portal!
+      let placeZ = curZ;
+      if (placeZ + wallStepZ > roofZ) {
+        const flushZ = roofZ - wallStepZ;
+        const flushBlocked = pe.portals.some((p) => flushZ < p.highZ && roofZ > p.lowZ);
+        if (flushZ >= pe.groundZ && !flushBlocked) {
+          placeZ = flushZ;
+        } else {
+          break;
+        }
+      }
+
+      const allowNeighbor = pe.portals.every((p) => placeZ >= p.highZ || placeZ + wallStepZ <= p.lowZ);
+      const res = await placeWallWithFallback(
+        pe.x,
+        pe.y,
+        placeZ,
+        pe.edge,
+        palette.wallIndex,
+        primaryColour,
+        secondaryColour,
+        allowNeighbor
+      );
+      if (res.ok) {
+        wallsPlaced++;
+        totalCost += res.cost;
+        curZ = Math.max(placeZ + wallStepZ, res.clearanceZ);
+      } else {
+        curZ = placeZ + wallStepZ;
+      }
+    }
+  }
+
+  // Cap the entire building footprint with uniform flush roof tiles at roofZ!
+  if (palette.roofIndex !== null) {
+    for (const c of coords) {
+      if (totalCost >= budget) break;
+      const w = tileToWorld(c.x, c.y);
+      const tileRoofZ = Math.max(roofZ, getMaxElementClearanceZ(c.x, c.y, roofZ));
+      const rRes = await executeActionAsync("smallsceneryplace", {
+        x: w.x,
+        y: w.y,
+        z: tileRoofZ,
+        direction: roofDir & 3,
+        object: palette.roofIndex,
+        quadrant: 0,
+        primaryColour,
+        secondaryColour,
+        tertiaryColour: 0,
+      });
+      if (rRes.ok) {
+        roofsPlaced++;
+        totalCost += rRes.cost ?? 0;
+      }
+    }
+  }
+
+  return { wallsPlaced, roofsPlaced, trackPortals, trackDoorsPlaced, pathDoorways, roofZ, totalCost };
+}
+
+function findBestTrackPassthroughBox(
+  rideId: number,
+  nonStationTiles: Array<{ x: number; y: number; baseZ: number; clearanceZ: number; dir: number }>,
+  trackTileMap: Map<string, Array<{ x: number; y: number; baseZ: number; clearanceZ: number; isStation: boolean }>>,
+  boxW: number,
+  boxH: number
+): { minX: number; minY: number; maxX: number; maxY: number; dir: number } | null {
+  if (nonStationTiles.length < 2) return null;
+
+  let best: { minX: number; minY: number; maxX: number; maxY: number; dir: number; score: number } | null = null;
+  const seenBoxes = new Set<string>();
+
+  for (const anchor of nonStationTiles) {
+    const minX = clamp(anchor.x - Math.floor(boxW / 2), 1, map.size.x - boxW - 1);
+    const minY = clamp(anchor.y - Math.floor(boxH / 2), 1, map.size.y - boxH - 1);
+    const maxX = minX + boxW - 1;
+    const maxY = minY + boxH - 1;
+    const boxKey = `${minX},${minY},${maxX},${maxY}`;
+    if (seenBoxes.has(boxKey)) continue;
+    seenBoxes.add(boxKey);
+
+    let ownedCount = 0;
+    let totalTiles = 0;
+    let rideTrackCount = 0;
+    let hasStation = false;
+    let hasOtherRide = false;
+    let existingWalls = 0;
+    let pathTiles = 0;
+    let minTrackZ = Infinity;
+    let maxTrackClearZ = 0;
+    let minSurfZ = Infinity;
+    let trackPortals = 0;
+
+    for (let x = minX; x <= maxX; x++) {
+      for (let y = minY; y <= maxY; y++) {
+        totalTiles++;
+        const surf = getSurfaceElement(x, y);
+        if (!surf || !surf.hasOwnership) continue;
+        ownedCount++;
+        const gz = Math.max(surf.baseZ, surf.waterHeight);
+        if (gz < minSurfZ) minSurfZ = gz;
+        if (tileHasOtherRide(x, y, rideId)) hasOtherRide = true;
+        if (tileHasAnyWall(x, y)) existingWalls++;
+        if (tileHasAnyFootpath(x, y)) pathTiles++;
+
+        const arr = trackTileMap.get(`${x},${y}`);
+        if (arr) {
+          for (const t of arr) {
+            if (t.isStation) hasStation = true;
+            else rideTrackCount++;
+            if (t.baseZ < minTrackZ) minTrackZ = t.baseZ;
+            if (t.clearanceZ > maxTrackClearZ) maxTrackClearZ = t.clearanceZ;
+          }
+          // Count boundary crossings where this ride's track enters/exits the box
+          for (let edge = 0; edge < 4; edge++) {
+            const nx = x + DirectionDelta[edge].dx;
+            const ny = y + DirectionDelta[edge].dy;
+            if (nx >= minX && nx <= maxX && ny >= minY && ny <= maxY) continue;
+            const nArr = trackTileMap.get(`${nx},${ny}`);
+            if (nArr && nArr.some((nt) => arr.some((it) => Math.abs(it.baseZ - nt.baseZ) <= 32))) {
+              trackPortals++;
+            }
+          }
+        }
+      }
+    }
+
+    if (ownedCount < Math.ceil(totalTiles * 0.75) || rideTrackCount < 2 || hasStation || hasOtherRide) {
+      continue;
+    }
+    const verticalSpread = maxTrackClearZ - minTrackZ;
+    const heightAboveGround = minTrackZ - minSurfZ;
+    if (verticalSpread > 96 || heightAboveGround > 96) continue;
+
+    let score = 0;
+    if (trackPortals >= 2) score += 80;
+    else if (trackPortals === 1) score += 20;
+    score += Math.min(rideTrackCount, 8) * 12;
+    score += ownedCount === totalTiles ? 25 : 0;
+    score -= existingWalls * 35; // strongly prefer fresh undecorated track sections!
+    score -= pathTiles * 10;
+    score -= Math.max(0, heightAboveGround - 16) * 0.8;
+    score -= Math.max(0, verticalSpread - 32) * 0.6;
+
+    if (best === null || score > best.score) {
+      best = { minX, minY, maxX, maxY, dir: anchor.dir, score };
+    }
+  }
+
+  return best ? { minX: best.minX, minY: best.minY, maxX: best.maxX, maxY: best.maxY, dir: best.dir } : null;
+}
+
 function selectArchitecturePalette(
   minX: number,
   minY: number,
@@ -2360,16 +3171,7 @@ function selectArchitecturePalette(
   explicitWall: number | null,
   explicitRoof: number | null,
   purpose: "building" | "enclosure"
-): {
-  detectedBiome: "desert" | "snow" | "temperate";
-  wallIndex: number | null;
-  wallName: string | null;
-  roofIndex: number | null;
-  roofName: string | null;
-  focalIndex: number | null;
-  primaryColour: number;
-  secondaryColour: number;
-} {
+): ArchitecturePalette {
   let sandTiles = 0;
   let snowTiles = 0;
   let grassTiles = 0;
@@ -2410,6 +3212,32 @@ function selectArchitecturePalette(
 
   let wallIndex: number | null = explicitWall;
   let wallName: string | null = null;
+  let doorIndex: number | null = null;
+  let doorName: string | null = null;
+  let bestDoorScore = -1e9;
+  for (const w of objectManager.getAllObjects("wall")) {
+    if (!park.research.isObjectResearched("wall", w.index)) continue;
+    const groups = groupByItemId.get(w.identifier) ?? [];
+    const label = `${w.name} ${w.identifier} ${groups.join(" ")}`.toLowerCase();
+    if ((label.includes("door") || label.includes("portcullis") || label.includes("gate")) && !label.includes("fence") && !label.includes("sign")) {
+      let dScore = 20;
+      if (sceneryGroupFilter && groups.some((g) => g.toLowerCase().includes(sceneryGroupFilter))) {
+        dScore += 100;
+      }
+      if (label.includes("door")) dScore += 15;
+      if (detectedBiome === "desert" && (label.includes("egypt") || label.includes("wood") || label.includes("mine"))) {
+        dScore += 15;
+      } else if (detectedBiome === "temperate" && (label.includes("wood") || label.includes("castle") || label.includes("stone"))) {
+        dScore += 15;
+      }
+      if (dScore > bestDoorScore) {
+        bestDoorScore = dScore;
+        doorIndex = w.index;
+        doorName = w.name;
+      }
+    }
+  }
+
   if (wallIndex !== null) {
     try {
       wallName = objectManager.getObject("wall", wallIndex)?.name ?? null;
@@ -2560,6 +3388,8 @@ function selectArchitecturePalette(
     detectedBiome,
     wallIndex,
     wallName,
+    doorIndex,
+    doorName,
     roofIndex,
     roofName,
     focalIndex,
