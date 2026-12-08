@@ -1491,6 +1491,7 @@ export function createSceneryHandlers(state: BridgeState) {
             if (!isTileClearForBuilding(fx, fy)) continue;
             const fz = fSurf.baseZ;
             let topZ = fz;
+            let towerWallsPlaced = 0;
             for (let edge = 0; edge < 4 && totalCost < budget; edge++) {
               let curZ = fz;
               let stepZ = 16;
@@ -1508,6 +1509,7 @@ export function createSceneryHandlers(state: BridgeState) {
                 });
                 if (wRes.ok) {
                   wallsPlaced++;
+                  towerWallsPlaced++;
                   totalCost += wRes.cost ?? 0;
                   const cz = findPlacedWallClearanceZ(fx, fy, curZ, edge);
                   if (cz > curZ) {
@@ -1522,7 +1524,8 @@ export function createSceneryHandlers(state: BridgeState) {
                 }
               }
             }
-            if (palette.roofIndex !== null && totalCost < budget) {
+            // Only cap tower with a roof if all 4 supporting walls actually built up to topZ (never float roofs!)
+            if (palette.roofIndex !== null && towerWallsPlaced >= 4 && topZ > fz && totalCost < budget) {
               const w = tileToWorld(fx, fy);
               const rRes = await executeActionAsync("smallsceneryplace", {
                 x: w.x,
@@ -1606,9 +1609,10 @@ export function createSceneryHandlers(state: BridgeState) {
             ? 1
             : 2;
 
-      // Determine uniform or per-tile base Z & highest obstacle clearance inside footprint
-      let highestWallTopZ = 0;
-      const roofTiles: Array<{ x: number; y: number; roofZ: number }> = [];
+      // Collect valid owned tiles inside rectangle and compute grounded roofline
+      const rectTiles: Array<{ x: number; y: number; groundZ: number; outerEdges: number[] }> = [];
+      let minGroundZ = Infinity;
+      let maxObsClearZ = 0;
 
       // Choose a single front doorway tile on landmark_building facing nearest footpath
       let doorwayEdgeKey: string | null = null;
@@ -1631,87 +1635,138 @@ export function createSceneryHandlers(state: BridgeState) {
         }
       }
 
-      for (let x = minX; x <= maxX && totalCost < budget; x++) {
-        for (let y = minY; y <= maxY && totalCost < budget; y++) {
+      const rectSet = new Set<string>();
+      for (let x = minX; x <= maxX; x++) {
+        for (let y = minY; y <= maxY; y++) {
           const surf = getSurfaceElement(x, y);
           if (!surf || !surf.hasOwnership || surf.waterHeight > surf.baseZ) continue;
-          const tileZ = surf.baseZ;
+          if (kind === "landmark_building" && !isTileClearForBuilding(x, y)) continue;
+          rectSet.add(`${x},${y}`);
+        }
+      }
+      for (const key of rectSet) {
+        const [x, y] = key.split(",").map(Number);
+        const surf = getSurfaceElement(x, y)!;
+        const groundZ = surf.baseZ;
+        if (groundZ < minGroundZ) minGroundZ = groundZ;
+        const obsZ = getMaxElementClearanceZ(x, y, groundZ);
+        if (obsZ > maxObsClearZ) maxObsClearZ = obsZ;
 
-          // Collect exterior edges of the rectangle on this tile
-          const outerEdges: number[] = [];
-          if (x === minX) outerEdges.push(0); // -X
-          if (y === maxY) outerEdges.push(1); // +Y
-          if (x === maxX) outerEdges.push(2); // +X
-          if (y === minY) outerEdges.push(3); // -Y
-
-          let tileTopZ = tileZ + 32;
-          let tileWallPlaced = false;
-          for (const edge of outerEdges) {
-            const nx = x + DirectionDelta[edge].dx;
-            const ny = y + DirectionDelta[edge].dy;
-            const insidePath = tileHasAnyFootpath(x, y);
-            const outsidePath = tileHasAnyFootpath(nx, ny);
-
-            // Never wall across a footpath crossing on courtyard_enclosure or pavilion!
-            if (kind === "courtyard_enclosure" && insidePath && outsidePath) continue;
-            if (kind === "pavilion" && (insidePath || outsidePath || tileHasStallFacingEdge(x, y, edge))) {
-              continue;
-            }
-            if (kind === "landmark_building" && !isTileClearForBuilding(x, y)) continue;
-
-            const isDoorway = doorwayEdgeKey === `${x},${y},${edge}`;
-            let curZ = tileZ;
-            let stepZ = 16;
-            for (let t = 0; t < tiers && totalCost < budget; t++) {
-              if (t === 0 && isDoorway) {
-                curZ += stepZ;
-                continue;
-              }
-              const w = tileToWorld(x, y);
-              const wRes = await executeActionAsync("wallplace", {
-                x: w.x,
-                y: w.y,
-                z: curZ,
-                object: palette.wallIndex,
-                edge,
-                primaryColour,
-                secondaryColour,
-                tertiaryColour: 0,
-              });
-              if (wRes.ok) {
-                wallsPlaced++;
-                tileWallPlaced = true;
-                totalCost += wRes.cost ?? 0;
-                const cz = findPlacedWallClearanceZ(x, y, curZ, edge);
-                if (cz > curZ) {
-                  stepZ = cz - curZ;
-                  curZ = cz;
-                } else {
-                  curZ += stepZ;
-                }
-                if (curZ > tileTopZ) tileTopZ = curZ;
-                if (curZ > highestWallTopZ) highestWallTopZ = curZ;
-              } else {
-                curZ += stepZ;
-              }
-            }
+        // Compute outer edges from the actual included tile set so walls ALWAYS seal around every roofed tile!
+        const outerEdges: number[] = [];
+        for (let edge = 0; edge < 4; edge++) {
+          const nx = x + DirectionDelta[edge].dx;
+          const ny = y + DirectionDelta[edge].dy;
+          if (!rectSet.has(`${nx},${ny}`)) {
+            outerEdges.push(edge);
           }
+        }
+        rectTiles.push({ x, y, groundZ, outerEdges });
+      }
 
-          if (kind !== "courtyard_enclosure") {
-            const maxObsZ = getMaxElementClearanceZ(x, y, tileZ);
-            const roofZ = Math.max(highestWallTopZ || tileTopZ, maxObsZ, tileZ + tiers * 16);
-            if (kind === "pavilion" || isTileClearForBuilding(x, y) || tileWallPlaced) {
-              roofTiles.push({ x, y, roofZ });
-            }
+      let wallStepZ = 16;
+      const firstPlacedEdge = new Set<string>();
+      const candidateEdges: Array<{ x: number; y: number; groundZ: number; edge: number; isDoorway: boolean }> = [];
+
+      for (const rt of rectTiles) {
+        for (const edge of rt.outerEdges) {
+          const nx = rt.x + DirectionDelta[edge].dx;
+          const ny = rt.y + DirectionDelta[edge].dy;
+          const insidePath = tileHasAnyFootpath(rt.x, rt.y);
+          const outsidePath = tileHasAnyFootpath(nx, ny);
+
+          if (kind === "courtyard_enclosure" && insidePath && outsidePath) continue;
+          if (kind === "pavilion" && (insidePath || outsidePath || tileHasStallFacingEdge(rt.x, rt.y, edge))) {
+            continue;
+          }
+          const isDoorway = doorwayEdgeKey === `${rt.x},${rt.y},${edge}`;
+          candidateEdges.push({ x: rt.x, y: rt.y, groundZ: rt.groundZ, edge, isDoorway });
+        }
+      }
+
+      // Probe true wall height from the first solid ground-anchored edge so walls & roof align exact-flush!
+      const orderedEdges = [
+        ...candidateEdges.filter((e) => !e.isDoorway),
+        ...candidateEdges.filter((e) => e.isDoorway),
+      ];
+      for (const ce of orderedEdges) {
+        if (ce.isDoorway || totalCost >= budget) break;
+        const w = tileToWorld(ce.x, ce.y);
+        const pRes = await executeActionAsync("wallplace", {
+          x: w.x,
+          y: w.y,
+          z: ce.groundZ,
+          object: palette.wallIndex,
+          edge: ce.edge,
+          primaryColour,
+          secondaryColour,
+          tertiaryColour: 0,
+        });
+        if (pRes.ok) {
+          wallsPlaced++;
+          totalCost += pRes.cost ?? 0;
+          const cz = findPlacedWallClearanceZ(ce.x, ce.y, ce.groundZ, ce.edge);
+          if (cz > ce.groundZ) wallStepZ = cz - ce.groundZ;
+          firstPlacedEdge.add(`${ce.x},${ce.y},${ce.edge}`);
+          break;
+        }
+      }
+
+      const uniformRoofZ = Number.isFinite(minGroundZ)
+        ? minGroundZ +
+          Math.max(1, Math.ceil((Math.max(maxObsClearZ, minGroundZ + tiers * wallStepZ) - minGroundZ) / wallStepZ)) *
+            wallStepZ
+        : 0;
+
+      let topCourseWalls = 0;
+      for (const ce of orderedEdges) {
+        if (totalCost >= budget) break;
+        const edgeKey = `${ce.x},${ce.y},${ce.edge}`;
+        const targetTopZ = kind === "courtyard_enclosure" ? ce.groundZ + tiers * wallStepZ : uniformRoofZ;
+        let curZ = firstPlacedEdge.has(edgeKey) ? ce.groundZ + wallStepZ : ce.groundZ;
+        if (firstPlacedEdge.has(edgeKey) && ce.groundZ + wallStepZ >= targetTopZ) {
+          topCourseWalls++;
+        }
+        let safety = 0;
+        while (curZ < targetTopZ && totalCost < budget && safety < 10) {
+          safety++;
+          if (ce.isDoorway && curZ === ce.groundZ) {
+            curZ += wallStepZ;
+            continue;
+          }
+          const w = tileToWorld(ce.x, ce.y);
+          const wRes = await executeActionAsync("wallplace", {
+            x: w.x,
+            y: w.y,
+            z: curZ,
+            object: palette.wallIndex,
+            edge: ce.edge,
+            primaryColour,
+            secondaryColour,
+            tertiaryColour: 0,
+          });
+          if (wRes.ok) {
+            wallsPlaced++;
+            totalCost += wRes.cost ?? 0;
+            const cz = findPlacedWallClearanceZ(ce.x, ce.y, curZ, ce.edge);
+            const nextZ = cz > curZ ? cz : curZ + wallStepZ;
+            if (nextZ >= targetTopZ) topCourseWalls++;
+            curZ = nextZ;
+          } else {
+            curZ += wallStepZ;
           }
         }
       }
 
-      // Roof landmark buildings & pavilions cleanly
-      if (kind !== "courtyard_enclosure" && palette.roofIndex !== null) {
-        const uniformRoofZ =
-          roofTiles.length > 0 ? Math.max(...roofTiles.map((rt) => rt.roofZ)) : highestWallTopZ;
-        for (const rt of roofTiles) {
+      // Roof landmark buildings & pavilions ONLY when supporting walls actually reach uniformRoofZ (never float roofs!)
+      const roofedTileKeys = new Set<string>();
+      if (
+        kind !== "courtyard_enclosure" &&
+        palette.roofIndex !== null &&
+        topCourseWalls >= 2 &&
+        uniformRoofZ > minGroundZ
+      ) {
+        for (const rt of rectTiles) {
           if (totalCost >= budget) break;
           const w = tileToWorld(rt.x, rt.y);
           const rRes = await executeActionAsync("smallsceneryplace", {
@@ -1727,31 +1782,42 @@ export function createSceneryHandlers(state: BridgeState) {
           });
           if (rRes.ok) {
             roofsPlaced++;
+            roofedTileKeys.add(`${rt.x},${rt.y}`);
             totalCost += rRes.cost ?? 0;
           }
         }
       }
 
-      // Optional focal accent on top/front of a 3x3+ landmark building
-      if (kind === "landmark_building" && palette.focalIndex !== null && totalCost < budget && maxX - minX >= 2 && maxY - minY >= 2) {
+      // Optional focal finial resting DIRECTLY on top of the actual placed center roof tile (zero midair gap!)
+      if (
+        kind === "landmark_building" &&
+        palette.focalIndex !== null &&
+        totalCost < budget &&
+        maxX - minX >= 2 &&
+        maxY - minY >= 2
+      ) {
         const cx = Math.floor((minX + maxX) / 2);
         const cy = Math.floor((minY + maxY) / 2);
-        const topZ = Math.max(highestWallTopZ, resolveSurfaceZ(cx, cy) + tiers * 16) + 16;
-        const w = tileToWorld(cx, cy);
-        const fRes = await executeActionAsync("smallsceneryplace", {
-          x: w.x,
-          y: w.y,
-          z: topZ,
-          direction: 0,
-          object: palette.focalIndex,
-          quadrant: 0,
-          primaryColour,
-          secondaryColour,
-          tertiaryColour: 0,
-        });
-        if (fRes.ok) {
-          propsPlaced++;
-          totalCost += fRes.cost ?? 0;
+        if (roofedTileKeys.has(`${cx},${cy}`)) {
+          const roofClearZ = findPlacedSmallSceneryClearanceZ(cx, cy, uniformRoofZ, palette.roofIndex!);
+          if (roofClearZ !== null) {
+            const w = tileToWorld(cx, cy);
+            const fRes = await executeActionAsync("smallsceneryplace", {
+              x: w.x,
+              y: w.y,
+              z: roofClearZ,
+              direction: 0,
+              object: palette.focalIndex,
+              quadrant: 0,
+              primaryColour,
+              secondaryColour,
+              tertiaryColour: 0,
+            });
+            if (fRes.ok) {
+              propsPlaced++;
+              totalCost += fRes.cost ?? 0;
+            }
+          }
         }
       }
 
@@ -1979,29 +2045,49 @@ export function createSceneryHandlers(state: BridgeState) {
           tile_y: sl.y,
         });
 
-        // Frame stall back with themed wall & roof awning!
+        // Frame stall back with continuous ground-to-roof wall stack so the roof awning rests FLUSH on top (never floating!)
+        const stallClearZ = getMaxElementClearanceZ(sl.x, sl.y, baseZ);
+        let stallWallTopZ = baseZ;
+        let stallBackWalls = 0;
         if (palette.wallIndex !== null && totalCost < budget) {
-          const wRes = await executeActionAsync("wallplace", {
-            x: w.x,
-            y: w.y,
-            z: baseZ,
-            object: palette.wallIndex,
-            edge: sl.backEdge,
-            primaryColour,
-            secondaryColour,
-            tertiaryColour: 0,
-          });
-          if (wRes.ok) {
+          let curZ = baseZ;
+          let stepZ = 16;
+          for (let tier = 0; tier < 4 && curZ < stallClearZ && totalCost < budget; tier++) {
+            const wRes = await placeWallWithFallback(
+              sl.x,
+              sl.y,
+              curZ,
+              sl.backEdge,
+              palette.wallIndex,
+              primaryColour,
+              secondaryColour,
+              true
+            );
+            if (!wRes.ok) break;
             wallsPlaced++;
-            totalCost += wRes.cost ?? 0;
+            stallBackWalls++;
+            totalCost += wRes.cost;
+            if (wRes.clearanceZ > curZ) {
+              stepZ = wRes.clearanceZ - curZ;
+              curZ = wRes.clearanceZ;
+            } else {
+              curZ += stepZ;
+            }
+            stallWallTopZ = curZ;
           }
         }
-        if (addRoofs && palette.roofIndex !== null && totalCost < budget) {
-          const obsZ = Math.max(getMaxElementClearanceZ(sl.x, sl.y, baseZ), baseZ + 32);
+        // Only place roof awning if the back wall actually reached stallClearZ so it attaches cleanly to the wall + stall!
+        if (
+          addRoofs &&
+          palette.roofIndex !== null &&
+          stallBackWalls > 0 &&
+          stallWallTopZ >= stallClearZ &&
+          totalCost < budget
+        ) {
           const rRes = await executeActionAsync("smallsceneryplace", {
             x: w.x,
             y: w.y,
-            z: obsZ,
+            z: stallWallTopZ,
             direction: sl.dir,
             object: palette.roofIndex,
             quadrant: 0,
@@ -2583,6 +2669,22 @@ function findPlacedWallClearanceZ(tx: number, ty: number, baseZ: number, edge: n
   return baseZ + 16;
 }
 
+function findPlacedSmallSceneryClearanceZ(
+  tx: number,
+  ty: number,
+  baseZ: number,
+  objectIndex: number
+): number | null {
+  const tile = map.getTile(tx, ty);
+  for (let i = 0; i < tile.numElements; i++) {
+    const el = tile.getElement(i);
+    if (el.type === "small_scenery" && !el.isGhost && el.baseZ === baseZ && el.object === objectIndex) {
+      return el.clearanceZ;
+    }
+  }
+  return null;
+}
+
 function tileHasAnyFootpath(tx: number, ty: number): boolean {
   if (tx < 0 || ty < 0 || tx >= map.size.x || ty >= map.size.y) return false;
   const tile = map.getTile(tx, ty);
@@ -2891,12 +2993,13 @@ async function buildEnclosedShell(opts: {
     const [x, y] = key.split(",").map(Number);
     const surf = getSurfaceElement(x, y);
     if (!surf || !surf.hasOwnership) continue;
+    // Always ground perimeter walls down to terrain/water level so elevated stations & tracks sit on real
+    // foundation walls rather than floating in midair!
     const rawGround = Math.max(surf.baseZ, surf.waterHeight);
-    const floorZ = floorOverrideZ !== undefined ? Math.max(rawGround, floorOverrideZ) : rawGround;
-    coords.push({ x, y, floorZ });
-    if (floorZ < minFloorZ) minFloorZ = floorZ;
+    coords.push({ x, y, floorZ: rawGround });
+    if (rawGround < minFloorZ) minFloorZ = rawGround;
 
-    const obsClear = getMaxElementClearanceZ(x, y, floorZ);
+    const obsClear = getMaxElementClearanceZ(x, y, rawGround);
     if (obsClear > maxElementClearZ) maxElementClearZ = obsClear;
 
     for (let edge = 0; edge < 4; edge++) {
@@ -2909,7 +3012,7 @@ async function buildEnclosedShell(opts: {
         if (p.kind === "track") trackPortals++;
         else pathDoorways++;
       }
-      perimeterEdges.push({ x, y, edge, nx, ny, groundZ: floorZ, portals });
+      perimeterEdges.push({ x, y, edge, nx, ny, groundZ: rawGround, portals });
     }
   }
 
@@ -2923,12 +3026,13 @@ async function buildEnclosedShell(opts: {
   let trackDoorsPlaced = 0;
   let wallStepZ = 16;
 
-  // Probe true wall height by placing the very first solid perimeter wall (if available)
+  // Probe true wall height by placing the very first solid ground-anchored perimeter wall
   const sortedEdges = [
     ...perimeterEdges.filter((e) => e.portals.length === 0),
     ...perimeterEdges.filter((e) => e.portals.length > 0),
   ];
   const alreadyPlacedFirst = new Set<string>();
+  let solidEdgesGrounded = 0;
   for (const pe of sortedEdges) {
     if (pe.portals.length > 0 || totalCost >= budget) break;
     const probe = await placeWallWithFallback(
@@ -2943,6 +3047,7 @@ async function buildEnclosedShell(opts: {
     );
     if (probe.ok) {
       wallsPlaced++;
+      solidEdgesGrounded++;
       totalCost += probe.cost;
       if (probe.clearanceZ > pe.groundZ) {
         wallStepZ = probe.clearanceZ - pe.groundZ;
@@ -2953,19 +3058,24 @@ async function buildEnclosedShell(opts: {
   }
 
   // Compute uniform building roofline flush with wall tiers, clearing all tracks/booths AND fitting header courses above portals!
+  const refFloorZ = floorOverrideZ !== undefined ? Math.max(minFloorZ, floorOverrideZ) : minFloorZ;
   const headerAllowance = includePortalHeaders && maxPortalHighZ > 0 ? maxPortalHighZ + wallStepZ : 0;
   const rawTargetRoofZ = Math.max(
     maxElementClearZ,
-    minFloorZ + requestedTiers * wallStepZ,
+    refFloorZ + requestedTiers * wallStepZ,
     headerAllowance
   );
   const roofSteps = Math.max(1, Math.ceil((rawTargetRoofZ - minFloorZ) / wallStepZ));
   const roofZ = minFloorZ + roofSteps * wallStepZ;
 
   // Build every perimeter wall column cleanly from groundZ up to roofZ, skipping portal openings!
+  let topCourseWalls = 0;
   for (const pe of sortedEdges) {
     if (totalCost >= budget) break;
     const edgeKey = `${pe.x},${pe.y},${pe.edge}`;
+
+    // Never place floating header walls above a portal if no solid vertical walls exist to support the facade!
+    if (pe.portals.length > 0 && solidEdgesGrounded === 0) continue;
 
     // Optional animated swinging track door on dark rides / car rides when supported by OpenRCT2!
     if (useTrackDoors && palette.doorIndex !== null && pe.portals.length > 0 && totalCost < budget) {
@@ -2991,16 +3101,19 @@ async function buildEnclosedShell(opts: {
     }
 
     const startZ = alreadyPlacedFirst.has(edgeKey) ? pe.groundZ + wallStepZ : pe.groundZ;
+    if (alreadyPlacedFirst.has(edgeKey) && pe.groundZ + wallStepZ >= roofZ) {
+      topCourseWalls++;
+    }
     // Stack wall courses from ground up to roofZ
     let curZ = startZ;
+    let edgePlacedGround = alreadyPlacedFirst.has(edgeKey);
     let safety = 0;
-    while (curZ < roofZ && totalCost < budget && safety < 12) {
+    while (curZ < roofZ && totalCost < budget && safety < 16) {
       safety++;
       const topZ = curZ + wallStepZ;
       // Check whether [curZ, topZ) intersects any portal/doorway opening band
       const blockingPortal = pe.portals.find((p) => curZ < p.highZ && topZ > p.lowZ);
       if (blockingPortal) {
-        // Jump cleanly to the top of the portal opening to place the header wall above it!
         if (curZ < blockingPortal.highZ) {
           curZ = blockingPortal.highZ;
           continue;
@@ -3009,8 +3122,7 @@ async function buildEnclosedShell(opts: {
         continue;
       }
 
-      // If this final course would poke above roofZ (e.g., after jumping over a non-aligned portal top),
-      // align it flush beneath roofZ if it doesn't dip into any portal!
+      // Align final course flush beneath roofZ if it doesn't dip into any portal!
       let placeZ = curZ;
       if (placeZ + wallStepZ > roofZ) {
         const flushZ = roofZ - wallStepZ;
@@ -3036,23 +3148,29 @@ async function buildEnclosedShell(opts: {
       if (res.ok) {
         wallsPlaced++;
         totalCost += res.cost;
-        curZ = Math.max(placeZ + wallStepZ, res.clearanceZ);
+        if (placeZ === pe.groundZ && pe.portals.length === 0 && !edgePlacedGround) {
+          edgePlacedGround = true;
+          solidEdgesGrounded++;
+        }
+        const nextZ = Math.max(placeZ + wallStepZ, res.clearanceZ);
+        if (nextZ >= roofZ) topCourseWalls++;
+        curZ = nextZ;
       } else {
         curZ = placeZ + wallStepZ;
       }
     }
   }
 
-  // Cap the entire building footprint with uniform flush roof tiles at roofZ!
-  if (palette.roofIndex !== null) {
+  // Cap the building footprint ONLY if real supporting walls actually reached roofZ (zero floating roofs!),
+  // and place every roof strictly flush at roofZ (never elevating isolated tiles above the wall line)!
+  if (palette.roofIndex !== null && topCourseWalls >= 2) {
     for (const c of coords) {
       if (totalCost >= budget) break;
       const w = tileToWorld(c.x, c.y);
-      const tileRoofZ = Math.max(roofZ, getMaxElementClearanceZ(c.x, c.y, roofZ));
       const rRes = await executeActionAsync("smallsceneryplace", {
         x: w.x,
         y: w.y,
-        z: tileRoofZ,
+        z: roofZ,
         direction: roofDir & 3,
         object: palette.roofIndex,
         quadrant: 0,
@@ -3340,9 +3458,11 @@ function selectArchitecturePalette(
     const label = `${s.name} ${s.identifier} ${groups.join(" ")}`.toLowerCase();
     if (
       focalIndex === null &&
+      !label.includes("fountain") &&
       (label.includes("statue") ||
-        label.includes("fountain") ||
         label.includes("obelisk") ||
+        label.includes("spire") ||
+        label.includes("tower") ||
         label.includes("lamp") ||
         label.includes("lantern") ||
         label.includes("torch"))
