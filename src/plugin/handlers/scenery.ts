@@ -2909,7 +2909,16 @@ async function placeWallWithFallback(
     const nx = tx + DirectionDelta[edge].dx;
     const ny = ty + DirectionDelta[edge].dy;
     const nSurf = getSurfaceElement(nx, ny);
-    if (nSurf && nSurf.hasOwnership && nx >= 1 && ny >= 1 && nx < map.size.x - 1 && ny < map.size.y - 1) {
+    const blocksBoatWater = nSurf && nSurf.waterHeight > nSurf.baseZ && z < nSurf.waterHeight + 16;
+    if (
+      nSurf &&
+      nSurf.hasOwnership &&
+      !blocksBoatWater &&
+      nx >= 1 &&
+      ny >= 1 &&
+      nx < map.size.x - 1 &&
+      ny < map.size.y - 1
+    ) {
       const nw = tileToWorld(nx, ny);
       const oppEdge = (edge + 2) & 3;
       const altRes = await executeActionAsync("wallplace", {

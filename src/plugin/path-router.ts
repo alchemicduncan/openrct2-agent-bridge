@@ -6,9 +6,11 @@
  */
 
 import {
+  advanceTrackCursor,
   DirectionDelta,
   PathConstructFlag,
   tileToWorld,
+  worldToTile,
 } from "../protocol/constants.js";
 import { executeActionAsync, getSurfaceElement, queryActionAsync } from "./helpers.js";
 import { resolvePathStyleAt } from "./path-connect.js";
@@ -52,8 +54,11 @@ function getTileSurfaceInfo(tx: number, ty: number): {
     minFlatZ += 16;
     if ((surf.slope & 0x10) !== 0) minFlatZ += 16;
   }
-  if (surf.waterHeight > 0 && surf.waterHeight > minFlatZ) {
-    minFlatZ = surf.waterHeight;
+  if (surf.waterHeight > 0 && surf.waterHeight > surf.baseZ) {
+    // Always clear water by +16 (1 land step) so footpath bridges arch cleanly above lakes
+    // AND Boat Hire boats can glide right underneath without being dammed!
+    const minBridgeZ = surf.waterHeight + 16;
+    if (minBridgeZ > minFlatZ) minFlatZ = minBridgeZ;
   }
   return {
     owned: surf.hasOwnership,
@@ -85,7 +90,7 @@ function canPlacePathTileAt(
     // It can sit directly on ground at surf.baseZ if ground slope matches or is below baseZ,
     // or above water.
     if (baseZ < surf.baseZ) return { ok: false, bridgeCost: 0 };
-    if (surf.waterZ > 0 && baseZ < surf.waterZ) return { ok: false, bridgeCost: 0 };
+    if (surf.waterZ > surf.baseZ && baseZ < surf.waterZ + 16) return { ok: false, bridgeCost: 0 };
     // Don't allow sloped path clipping through a raised flat corner unless above minFlatZ or matching slope
     if (surf.slope !== 0 && baseZ === surf.baseZ) {
       // Exact OpenRCT2 slope corner bits:
@@ -769,7 +774,199 @@ function collectParkEntranceReachablePaths(): {
 }
 
 /**
- * Verify whether a ride's entrance and exit booths are both reachable on foot from the park entrance.
+ * Matches OpenRCT2 `Vehicle.BoatHire.cpp::vehicle_boat_is_location_accessible` byte-for-byte:
+ * a boat at `waterZ` can enter `(tx, ty)` iff surface has `waterHeight === waterZ` (deep water)
+ * and NO non-ghost element vertically overlaps `(waterZ - 16, waterZ + 16)`.
+ * (Elevated bridges at `baseZ >= waterZ + 16` pass cleanly!)
+ */
+function isBoatTileAccessible(tx: number, ty: number, waterZ: number): boolean {
+  if (tx < 1 || ty < 1 || tx >= map.size.x - 1 || ty >= map.size.y - 1) return false;
+  const surf = getSurfaceElement(tx, ty);
+  if (!surf || surf.waterHeight !== waterZ || surf.baseZ >= waterZ) return false;
+  const tile = map.getTile(tx, ty);
+  for (let i = 0; i < tile.numElements; i++) {
+    const el = tile.getElement(i);
+    if (el.isGhost || el.type === "surface") continue;
+    if (waterZ > el.baseZ - 16 && waterZ < el.clearanceZ + 16) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Verify that an open-circuit Boat Hire (`ride.type === 8`, `mode === 5`) has clear navigable water
+ * in front of its dock exit AND behind its dock return point, connected by an unobstructed water loop
+ * so guests can ALWAYS row back into the dock (never trapped forever on the lake!).
+ */
+export function checkBoatHireReturnLoop(rideId: number): {
+  ok: boolean;
+  closed_circuit?: boolean;
+  launch_tile?: { tile_x: number; tile_y: number };
+  return_entry_tile?: { tile_x: number; tile_y: number };
+  navigable_water_tiles?: number;
+  reason?: string;
+} {
+  const ride = map.getRide(rideId);
+  if (!ride || ride.type !== 8 || ride.mode !== 5) {
+    return { ok: true };
+  }
+  const stStart = ride.stations[0]?.start;
+  if (!stStart) return { ok: true };
+
+  // Collect all track elements of this Boat Hire ride
+  const trackByTile = new Map<string, TrackElement[]>();
+  const startCoord = worldToTile(stStart.x, stStart.y);
+  let seedEl: TrackElement | null = null;
+  for (let x = 1; x < map.size.x - 1; x++) {
+    for (let y = 1; y < map.size.y - 1; y++) {
+      const tile = map.getTile(x, y);
+      for (let i = 0; i < tile.numElements; i++) {
+        const el = tile.getElement(i);
+        if (el.type === "track" && !el.isGhost && el.ride === rideId) {
+          const k = `${x},${y}`;
+          const arr = trackByTile.get(k) ?? [];
+          arr.push(el);
+          trackByTile.set(k, arr);
+          if (x === startCoord.tile_x && y === startCoord.tile_y && el.baseZ === stStart.z) {
+            seedEl = el;
+          }
+        }
+      }
+    }
+  }
+  if (!seedEl) return { ok: true };
+
+  const waterZ = seedEl.baseZ;
+
+  // Walk forward along the track from station[0] using exact OpenRCT2 segment geometry
+  let fwdCur = { x: startCoord.tile_x * 32, y: startCoord.tile_y * 32, z: seedEl.baseZ, direction: seedEl.direction & 3 };
+  let fwdEl: TrackElement | null = seedEl;
+  const seenFwd = new Set<string>();
+  let launchTile = { tile_x: startCoord.tile_x, tile_y: startCoord.tile_y };
+  for (let step = 0; step < 256 && fwdEl; step++) {
+    const tPos = worldToTile(fwdCur.x, fwdCur.y);
+    const key = `${tPos.tile_x},${tPos.tile_y},${fwdCur.z},${fwdCur.direction & 3}`;
+    if (seenFwd.has(key)) {
+      // Closed guided track loop — boats always follow track back into station!
+      return { ok: true, closed_circuit: true };
+    }
+    seenFwd.add(key);
+
+    const seg = context.getTrackSegment(fwdEl.trackType);
+    if (!seg) {
+      const d = DirectionDelta[fwdCur.direction & 3];
+      fwdCur = { x: fwdCur.x + d.dx * 32, y: fwdCur.y + d.dy * 32, z: fwdCur.z, direction: fwdCur.direction & 3 };
+    } else {
+      fwdCur = advanceTrackCursor(fwdCur, seg);
+    }
+    const nextTile = worldToTile(fwdCur.x, fwdCur.y);
+    const nextEls = trackByTile.get(`${nextTile.tile_x},${nextTile.tile_y}`);
+    const matched = nextEls?.find((e) => Math.abs(e.baseZ - fwdCur.z) <= 16 && (e.direction & 3) === (fwdCur.direction & 3)) ??
+      nextEls?.find((e) => Math.abs(e.baseZ - fwdCur.z) <= 16) ?? null;
+    if (!matched) {
+      launchTile = nextTile;
+      fwdEl = null;
+      break;
+    }
+    fwdEl = matched;
+  }
+
+  // Walk backward from station[0] to find the open back-end return tile (`returnPosition - dir`)
+  let backTile = { tile_x: startCoord.tile_x, tile_y: startCoord.tile_y };
+  let backDir = seedEl.direction & 3;
+  const seenBack = new Set<string>([`${backTile.tile_x},${backTile.tile_y}`]);
+  for (let step = 0; step < 128; step++) {
+    const rev = DirectionDelta[(backDir + 2) & 3];
+    const prevX = backTile.tile_x + rev.dx;
+    const prevY = backTile.tile_y + rev.dy;
+    const prevEls = trackByTile.get(`${prevX},${prevY}`);
+    const prevMatch = prevEls?.find((e) => Math.abs(e.baseZ - waterZ) <= 16);
+    if (!prevMatch || seenBack.has(`${prevX},${prevY}`)) {
+      break;
+    }
+    seenBack.add(`${prevX},${prevY}`);
+    backTile = { tile_x: prevX, tile_y: prevY };
+    backDir = prevMatch.direction & 3;
+  }
+  const revOut = DirectionDelta[(backDir + 2) & 3];
+  const returnEntryTile = { tile_x: backTile.tile_x + revOut.dx, tile_y: backTile.tile_y + revOut.dy };
+
+  if (!isBoatTileAccessible(launchTile.tile_x, launchTile.tile_y, waterZ)) {
+    return {
+      ok: false,
+      closed_circuit: false,
+      launch_tile: launchTile,
+      return_entry_tile: returnEntryTile,
+      navigable_water_tiles: 0,
+      reason: `Boat Hire launch tile (${launchTile.tile_x},${launchTile.tile_y}) in front of dock is NOT open navigable water at z=${waterZ} (blocked by land, booth, or low path/scenery).`,
+    };
+  }
+  if (!isBoatTileAccessible(returnEntryTile.tile_x, returnEntryTile.tile_y, waterZ)) {
+    return {
+      ok: false,
+      closed_circuit: false,
+      launch_tile: launchTile,
+      return_entry_tile: returnEntryTile,
+      navigable_water_tiles: 0,
+      reason: `Boat Hire return tile (${returnEntryTile.tile_x},${returnEntryTile.tile_y}) BEHIND dock is NOT open navigable water at z=${waterZ} — boats cannot row back into the dock! Clear/flood water behind the dock (or close the track into a guided loop).`,
+    };
+  }
+
+  // BFS from launchTile across navigable lake water to verify boats can actually row around to returnEntryTile!
+  const visited = new Set<string>([`${launchTile.tile_x},${launchTile.tile_y}`]);
+  const q: Array<{ x: number; y: number }> = [{ x: launchTile.tile_x, y: launchTile.tile_y }];
+  let reachedReturn = launchTile.tile_x === returnEntryTile.tile_x && launchTile.tile_y === returnEntryTile.tile_y;
+  let head = 0;
+  while (head < q.length && visited.size < 400) {
+    const cur = q[head++];
+    if (cur.x === returnEntryTile.tile_x && cur.y === returnEntryTile.tile_y) {
+      reachedReturn = true;
+    }
+    for (let d = 0; d < 4; d++) {
+      const nx = cur.x + DirectionDelta[d].dx;
+      const ny = cur.y + DirectionDelta[d].dy;
+      const nk = `${nx},${ny}`;
+      if (visited.has(nk)) continue;
+      if (!isBoatTileAccessible(nx, ny, waterZ)) continue;
+      visited.add(nk);
+      q.push({ x: nx, y: ny });
+    }
+  }
+
+  if (!reachedReturn) {
+    return {
+      ok: false,
+      closed_circuit: false,
+      launch_tile: launchTile,
+      return_entry_tile: returnEntryTile,
+      navigable_water_tiles: visited.size,
+      reason: `Boat Hire water loop is SEVERED: boats launching at (${launchTile.tile_x},${launchTile.tile_y}) have NO navigable water path back to dock return tile (${returnEntryTile.tile_x},${returnEntryTile.tile_y}) — likely dammed by a booth in water, water-level footpath, or narrow bank! Put both booths on the dry shoreline side, raise bridges to z>=${waterZ + 16}, widen the lake around the dock, or close Boat Hire into a guided track circuit.`,
+    };
+  }
+  if (visited.size < 4) {
+    return {
+      ok: false,
+      closed_circuit: false,
+      launch_tile: launchTile,
+      return_entry_tile: returnEntryTile,
+      navigable_water_tiles: visited.size,
+      reason: `Boat Hire lake is too tiny (${visited.size} navigable water tiles; need at least 4 connected open water tiles around the dock).`,
+    };
+  }
+
+  return {
+    ok: true,
+    closed_circuit: false,
+    launch_tile: launchTile,
+    return_entry_tile: returnEntryTile,
+    navigable_water_tiles: visited.size,
+  };
+}
+
+/**
+ * Verify whether a ride's entrance and exit booths are both reachable on foot from the park entrance
+ * (and for open-lake Boat Hire rides, that boats can actually row back into the dock!).
  * Prevents opening stranded/isolated rides that cause mass lost-guest cascades and Park Rating crashes.
  */
 export function checkRideReachability(rideId: number): RideReachabilityCheck {
@@ -850,13 +1047,19 @@ export function checkRideReachability(rideId: number): RideReachabilityCheck {
     }
   }
 
+  // Also verify Boat Hire navigable water return loop so boats can NEVER get trapped on a severed lake!
+  const boatCheck = checkBoatHireReturnLoop(rideId);
+  if (!boatCheck.ok && boatCheck.reason) {
+    issues.push(boatCheck.reason);
+  }
+
   return {
     park_entrance_count: entrances.length,
     has_entrance: allHasEnt,
     has_exit: allHasEx,
     entrance_reachable: allEntOk,
     exit_reachable: allExOk,
-    reachable: allEntOk && allExOk,
+    reachable: allEntOk && allExOk && boatCheck.ok,
     reason: issues.length > 0 ? issues.join("; ") : undefined,
   };
 }
@@ -966,6 +1169,20 @@ export function auditParkHygiene(): HygieneAuditResult {
                 : `${lbl}exit not connected`
           );
         }
+      }
+    }
+    const boatAudit = checkBoatHireReturnLoop(ride.id);
+    if (!boatAudit.ok && boatAudit.reason) {
+      rideIssues.push(boatAudit.reason);
+    }
+    if (ride.status === "open" && ride.age >= 2 && ride.totalCustomers === 0 && ride.vehicles.length > 0) {
+      // Catch any ride running 2+ months with 0 completed riders (e.g. stalled coaster or stuck Boat Hire!)
+      const hasRidersOnBoard = ride.vehicles.some((vId) => {
+        const v = map.getEntity(vId);
+        return v && v.type === "car" && (v as Car).peeps.some((p) => p !== null);
+      });
+      if (hasRidersOnBoard) {
+        rideIssues.push(`ride open for ${ride.age} months with riders STUCK on board and 0 completed customers`);
       }
     }
     if (rideIssues.length > 0) {

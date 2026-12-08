@@ -24,6 +24,7 @@ import { BridgeRpcError, type BridgeState } from "../config.js";
 import {
   clamp,
   executeActionAsync,
+  getSurfaceElement,
   queryActionAsync,
   requireNumber,
   resolveSurfaceZ,
@@ -320,36 +321,67 @@ export function createCoasterHandlers(state: BridgeState) {
         ? (rightTurnSeg.endDirection - rightTurnSeg.beginDirection + 4) & 3
         : 3;
 
+      const explicitEntranceSide =
+        params.entrance_side === "right" ? "right" : params.entrance_side === "left" ? "left" : null;
       const buildBoothsForSim = (
         baseX: number,
         baseY: number,
         baseDir: number,
         simPositions: Array<{ x: number; y: number; z: number; direction: number }>
       ) => {
-        const sideDir =
-          entranceSide === "right"
-            ? (baseDir + rightDeltaDir) & 3
-            : (baseDir + ((4 - rightDeltaDir) & 3)) & 3;
-        const boothFacingIntoStation = (sideDir + 2) & 3;
-        const sideDelta = DirectionDelta[sideDir];
-
+        // Collect ONLY Station 0's contiguous station tiles (stop once track leaves Station 0 so
+        // multi-station rides never place Station 0's exit onto Station 1!)
         const stationTiles: Array<{ tile_x: number; tile_y: number }> = [];
         for (let i = 0; i < steps.length; i++) {
           const tt = steps[i].track_type;
-          if (
+          const isSt =
             tt === TrackElemType.BeginStation ||
             tt === TrackElemType.MiddleStation ||
-            tt === TrackElemType.EndStation
-          ) {
+            tt === TrackElemType.EndStation;
+          if (isSt) {
             stationTiles.push(worldToTile(simPositions[i].x, simPositions[i].y));
+          } else if (stationTiles.length > 0) {
+            break;
           }
         }
 
-        const entStationTile =
-          stationTiles[Math.min(1, stationTiles.length - 1)] ?? { tile_x: baseX, tile_y: baseY };
-        const exitStationTile =
-          stationTiles[Math.min(stationTiles.length - 1, Math.max(2, stationTiles.length - 2))] ??
-          stationTiles[0] ?? { tile_x: baseX, tile_y: baseY };
+        // Choose side: for Boat Hire (rideType === 8) with no explicit side, auto-pick the DRY SHORELINE side
+        // so both booths sit on land instead of damming the open lake!
+        const leftSideDir = (baseDir + ((4 - rightDeltaDir) & 3)) & 3;
+        const rightSideDir = (baseDir + rightDeltaDir) & 3;
+        let sideDir = explicitEntranceSide === "right" ? rightSideDir : leftSideDir;
+        if (rideType === 8 && explicitEntranceSide === null && stationTiles.length > 0) {
+          const scoreDryness = (dirCand: number): number => {
+            const d = DirectionDelta[dirCand];
+            let waterCount = 0;
+            let unownedCount = 0;
+            for (const st of stationTiles) {
+              const bx = st.tile_x + d.dx;
+              const by = st.tile_y + d.dy;
+              const s = getSurfaceElement(bx, by);
+              if (!s || !s.hasOwnership) unownedCount++;
+              else if (s.waterHeight > s.baseZ) waterCount++;
+            }
+            return unownedCount * 100 + waterCount * 10;
+          };
+          sideDir = scoreDryness(rightSideDir) < scoreDryness(leftSideDir) ? rightSideDir : leftSideDir;
+        }
+        const boothFacingIntoStation = (sideDir + 2) & 3;
+        const sideDelta = DirectionDelta[sideDir];
+
+        // Pick distinct station tiles on the SAME side whenever station length >= 2 (fixes 2-tile Boat Hire & Mini Golf docks!)
+        let entStationTile = stationTiles[0] ?? { tile_x: baseX, tile_y: baseY };
+        let exitStationTile = stationTiles[stationTiles.length - 1] ?? entStationTile;
+        if (stationTiles.length >= 4) {
+          entStationTile = stationTiles[1];
+          exitStationTile = stationTiles[stationTiles.length - 2];
+        } else if (stationTiles.length === 3) {
+          entStationTile = stationTiles[0];
+          exitStationTile = stationTiles[2];
+        } else if (stationTiles.length === 2) {
+          entStationTile = stationTiles[0];
+          exitStationTile = stationTiles[1];
+        }
 
         const entBooth = {
           tile_x: entStationTile.tile_x + sideDelta.dx,
@@ -1051,6 +1083,12 @@ export function createCoasterHandlers(state: BridgeState) {
           ride: rideId,
           setting: RideSetSettingCode.mode,
           value: Math.trunc(params.mode),
+        });
+      } else if (rideType === 8 && !sim.closed) {
+        await executeActionAsync("ridesetsetting", {
+          ride: rideId,
+          setting: RideSetSettingCode.mode,
+          value: 5, // RideMode::boatHire (open-lake rowing/pedalo/swan boats)
         });
       } else if (isShuttleTransport) {
         await executeActionAsync("ridesetsetting", {
